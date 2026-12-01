@@ -1,0 +1,46 @@
+<svg width="480" height="800" viewBox="0 0 480 800" fill="none" xmlns="http://www.w3.org/2000/svg">
+  <defs>
+    <!-- Top-right bleed gradient that fades the hero image edge into the background -->
+    <linearGradient id="heroFadeRight" x1="100%" y1="0%" x2="70%" y2="0%">
+      <stop offset="0%" stop-color="#FFFFFF" stop-opacity="0"/>
+      <stop offset="100%" stop-color="#FFFFFF" stop-opacity="1"/>
+    </linearGradient>
+    <!-- Bottom fade of hero image -->
+    <linearGradient id="heroFadeBottom" x1="0%" y1="60%" x2="0%" y2="100%">
+      <stop offset="0%" stop-color="#FFFFFF" stop-opacity="0"/>
+      <stop offset="100%" stop-color="#F4FAF6" stop-opacity="1"/>
+    </linearGradient>
+    <!-- Wave fill gradient -->
+    <linearGradient id="waveFill" x1="0%" y1="0%" x2="0%" y2="100%">
+      <stop offset="0%" stop-color="#E6F5EC" stop-opacity="1"/>
+      <stop offset="100%" stop-color="#F4FAF6" stop-opacity="1"/>
+    </linearGradient>
+    <!-- Bottom corner curves gradient -->
+    <linearGradient id="bottomLeft" x1="0%" y1="100%" x2="100%" y2="0%">
+      <stop offset="0%" stop-color="#C8E8D4" stop-opacity="0.6"/>
+      <stop offset="100%" stop-color="#E6F5EC" stop-opacity="0"/>
+    </linearGradient>
+    <linearGradient id="bottomRight" x1="100%" y1="100%" x2="0%" y2="0%">
+      <stop offset="0%" stop-color="#B8DCCA" stop-opacity="0.5"/>
+      <stop offset="100%" stop-color="#E6F5EC" stop-opacity="0"/>
+    </linearGradient>
+  </defs>
+
+  <!-- Base canvas: very light mint -->
+  <rect width="480" height="800" fill="#F7FAF8"/>
+
+  <!-- Hero section background (top ~45%) -->
+  <rect width="480" height="360" fill="#FFFFFF"/>
+
+  <!-- Sweeping organic wave separating hero from login card -->
+  <!-- Wave fills from midpoint downward, curving gently -->
+  <path d="M0 310 C60 275, 160 320, 240 300 C320 280, 400 315, 480 285 L480 800 L0 800 Z" fill="url(#waveFill)"/>
+
+  <!-- Softer wave accent on top of main wave -->
+  <path d="M0 330 C80 300, 200 340, 320 318 C400 305, 450 325, 480 310" stroke="#73C91B" stroke-width="2" stroke-opacity="0.35" fill="none" stroke-linecap="round"/>
+
+  <!-- Hero image right-edge fade overlay (applied in-code via CSS gradient mask) -->
+  <!-- Bottom corners ambient curves -->
+  <path d="M0 700 Q60 650 160 700 Q80 760 0 800 Z" fill="url(#bottomLeft)"/>
+  <path d="M480 700 Q420 650 320 700 Q400 760 480 800 Z" fill="url(#bottomRight)"/>
+</svg>

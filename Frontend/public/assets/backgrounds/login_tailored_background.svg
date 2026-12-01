@@ -1,0 +1,80 @@
+<svg width="100%" height="100%" viewBox="0 0 1440 900" fill="none" xmlns="http://www.w3.org/2000/svg" preserveAspectRatio="none">
+  <defs>
+    <!-- Left Hero Wave Gradient behind Trader -->
+    <linearGradient id="traderWaveGrad" x1="0%" y1="30%" x2="40%" y2="80%">
+      <stop offset="0%" stop-color="#E2F4E7" stop-opacity="0.8" />
+      <stop offset="50%" stop-color="#CEECC0" stop-opacity="0.6" />
+      <stop offset="100%" stop-color="#E8F6ED" stop-opacity="0.9" />
+    </linearGradient>
+
+    <!-- Accent Lime Glow Curve -->
+    <linearGradient id="limeAccentGrad" x1="10%" y1="40%" x2="35%" y2="75%">
+      <stop offset="0%" stop-color="#73C91B" stop-opacity="0.3" />
+      <stop offset="60%" stop-color="#44BF74" stop-opacity="0.2" />
+      <stop offset="100%" stop-color="#169C58" stop-opacity="0.05" />
+    </linearGradient>
+
+    <!-- Soft Right Form Ambient Aura -->
+    <radialGradient id="formAuraGrad" cx="80%" cy="50%" r="55%" fx="80%" fy="50%">
+      <stop offset="0%" stop-color="#EBF6EF" stop-opacity="0.75" />
+      <stop offset="55%" stop-color="#F4FAF6" stop-opacity="0.45" />
+      <stop offset="100%" stop-color="#FFFFFF" stop-opacity="0" />
+    </radialGradient>
+
+    <!-- Bottom Wave Layers -->
+    <linearGradient id="bottomWave1" x1="0%" y1="0%" x2="100%" y2="0%">
+      <stop offset="0%" stop-color="#E1F2E6" stop-opacity="0.6" />
+      <stop offset="50%" stop-color="#D2ECD9" stop-opacity="0.5" />
+      <stop offset="100%" stop-color="#EAF6EE" stop-opacity="0.6" />
+    </linearGradient>
+
+    <linearGradient id="bottomWave2" x1="0%" y1="0%" x2="100%" y2="0%">
+      <stop offset="0%" stop-color="#CEECC0" stop-opacity="0.7" />
+      <stop offset="45%" stop-color="#BDE4C8" stop-opacity="0.65" />
+      <stop offset="100%" stop-color="#DBF2E3" stop-opacity="0.7" />
+    </linearGradient>
+  </defs>
+
+  <!-- 1. Right Form Ambient Aura (Soft mint backdrop that elevates the white card) -->
+  <rect x="600" y="80" width="840" height="820" fill="url(#formAuraGrad)" />
+
+  <!-- 2. Left Graceful Sweeping Wave behind Trader Image -->
+  <!-- Outer soft wave -->
+  <path d="M -50,220 Q 180,240 280,360 T 360,620 Q 380,780 220,950 L -50,950 Z" fill="url(#traderWaveGrad)" />
+
+  <!-- Inner lime/green accent curve tracing the trader's silhouette -->
+  <path d="M -50,300 Q 150,310 240,410 T 310,640 Q 330,760 180,950 L -50,950 Z" fill="url(#limeAccentGrad)" />
+
+  <!-- Fine wave highlight stroke -->
+  <path d="M 0,260 Q 200,280 300,410 T 370,660 Q 385,780 240,950" stroke="#73C91B" stroke-width="2" stroke-opacity="0.25" fill="none" />
+
+  <!-- 3. Bottom Horizon Wave 1 -->
+  <path d="M 0,900 L 0,810 Q 250,770 520,800 T 1040,790 Q 1240,770 1440,820 L 1440,900 Z" fill="url(#bottomWave1)" />
+
+  <!-- 4. Bottom Horizon Wave 2 -->
+  <path d="M 0,900 L 0,835 Q 280,805 560,825 T 1080,815 Q 1260,800 1440,845 L 1440,900 Z" fill="url(#bottomWave2)" />
+
+  <!-- 5. Accra Independence Arch & City Skyline Silhouette at Bottom Center -->
+  <g transform="translate(540, 755)" fill="#A8D3B4" opacity="0.85">
+    <!-- Center Black Star Monument -->
+    <rect x="75" y="4" width="8" height="8" rx="1" />
+    <polygon points="79,0 82,8 76,8" />
+    <rect x="52" y="12" width="54" height="6" rx="1" />
+    <rect x="46" y="18" width="66" height="8" rx="1.5" />
+    <rect x="48" y="26" width="16" height="60" />
+    <rect x="94" y="26" width="16" height="60" />
+    <path d="M 64,26 Q 79,14 94,26" fill="none" stroke="#A8D3B4" stroke-width="4.5" />
+
+    <!-- Skyline buildings to the right of the arch -->
+    <rect x="118" y="42" width="14" height="44" opacity="0.65" rx="1" />
+    <rect x="136" y="52" width="22" height="34" opacity="0.55" rx="1" />
+    <rect x="162" y="46" width="18" height="40" opacity="0.45" rx="1" />
+    <rect x="184" y="56" width="24" height="30" opacity="0.4" rx="1" />
+    <rect x="212" y="50" width="16" height="36" opacity="0.3" rx="1" />
+
+    <!-- Skyline buildings to the left of the arch -->
+    <rect x="24" y="48" width="18" height="38" opacity="0.55" rx="1" />
+    <rect x="2" y="56" width="18" height="30" opacity="0.45" rx="1" />
+    <rect x="-18" y="62" width="16" height="24" opacity="0.35" rx="1" />
+  </g>
+</svg>

@@ -1,0 +1,600 @@
+[
+  {
+    "asset": "assets/desktop/01_login.png",
+    "companion": "assets/desktop/01_login.md",
+    "source_name": "otus_micro_finance_ghana_login.png",
+    "title": "Login / Welcome Back",
+    "category": "desktop",
+    "dimensions": [
+      1448,
+      1086
+    ],
+    "sha256": "d0065e197771886c5b338ff4cd9621d04b106ba2907053c58867f4cb24987492",
+    "reference_only": false
+  },
+  {
+    "asset": "assets/desktop/02_registration.png",
+    "companion": "assets/desktop/02_registration.md",
+    "source_name": "otus_ghana_microfinance_registration_page.png",
+    "title": "Create Account",
+    "category": "desktop",
+    "dimensions": [
+      1448,
+      1086
+    ],
+    "sha256": "d4d02f7979aeef3e1a7865e8f9ba78e4e2b2a812390577adc6613824457484cc",
+    "reference_only": false
+  },
+  {
+    "asset": "assets/desktop/03_kyc.png",
+    "companion": "assets/desktop/03_kyc.md",
+    "source_name": "otus_micro_finance_kyc_profile_completion.png",
+    "title": "KYC Profile Completion",
+    "category": "desktop",
+    "dimensions": [
+      1448,
+      1086
+    ],
+    "sha256": "02571f6e29f499331a55d0e877ad0a23594dd432e6f69a03b5b0d87fd47acabb",
+    "reference_only": false
+  },
+  {
+    "asset": "assets/desktop/04_customer_dashboard.png",
+    "companion": "assets/desktop/04_customer_dashboard.md",
+    "source_name": "otus_micro_finance_customer_dashboard.png",
+    "title": "Customer Dashboard",
+    "category": "desktop",
+    "dimensions": [
+      1448,
+      1086
+    ],
+    "sha256": "aa4d5cd7ec016a0d966d420d326843bbb8b150625645d9a350c6da78630e9fc2",
+    "reference_only": false
+  },
+  {
+    "asset": "assets/desktop/05_savings.png",
+    "companion": "assets/desktop/05_savings.md",
+    "source_name": "otus_micro_finance_savings_dashboard.png",
+    "title": "My Savings",
+    "category": "desktop",
+    "dimensions": [
+      1448,
+      1086
+    ],
+    "sha256": "ba99291f91fea8cfc5c35567f142a05b1bf0da8492072227a58e916dd8f5a386",
+    "reference_only": false
+  },
+  {
+    "asset": "assets/desktop/06_loans.png",
+    "companion": "assets/desktop/06_loans.md",
+    "source_name": "otus_micro_finance_loan_dashboard.png",
+    "title": "My Loans",
+    "category": "desktop",
+    "dimensions": [
+      1448,
+      1086
+    ],
+    "sha256": "3b2b2ecf7d82f659d02cba28c197b80160241553cd028710d3ae94953942fa3f",
+    "reference_only": false
+  },
+  {
+    "asset": "assets/desktop/07_field_officer.png",
+    "companion": "assets/desktop/07_field_officer.md",
+    "source_name": "otus_field_officer_dashboard.png",
+    "title": "Field Officer Dashboard",
+    "category": "desktop",
+    "dimensions": [
+      1448,
+      1086
+    ],
+    "sha256": "169a5907598376d2183fc5b793e6532be23b2587f3381fe2ea7877ffa63b0bf8",
+    "reference_only": false
+  },
+  {
+    "asset": "assets/desktop/08_manager.png",
+    "companion": "assets/desktop/08_manager.md",
+    "source_name": "otus_micro_finance_branch_dashboard.png",
+    "title": "Manager Dashboard",
+    "category": "desktop",
+    "dimensions": [
+      1448,
+      1086
+    ],
+    "sha256": "a9175b867f714ea99f5b20fe6686a78c2f8f27388160f05a4d09b53093ae76e2",
+    "reference_only": false
+  },
+  {
+    "asset": "assets/desktop/09_admin_customers.png",
+    "companion": "assets/desktop/09_admin_customers.md",
+    "source_name": "otus_customer_management_dashboard.png",
+    "title": "Admin Customer Management",
+    "category": "desktop",
+    "dimensions": [
+      1448,
+      1086
+    ],
+    "sha256": "f6725e520641cb0d159ae0215d889474c5a39e4ccf35a170ef3534c3081aac8a",
+    "reference_only": false
+  },
+  {
+    "asset": "assets/desktop/10_super_admin_roles.png",
+    "companion": "assets/desktop/10_super_admin_roles.md",
+    "source_name": "otus_micro_finance_roles_dashboard.png",
+    "title": "Super Admin Roles and Permissions",
+    "category": "desktop",
+    "dimensions": [
+      1448,
+      1086
+    ],
+    "sha256": "5cd19d9c036307072fa17f5e703ce0d4a7fb7564783f11d9318c16a846dfa4b1",
+    "reference_only": false
+  },
+  {
+    "asset": "assets/mobile/01_welcome.png",
+    "companion": "assets/mobile/01_welcome.md",
+    "source_name": "01_welcome.png",
+    "title": "Welcome",
+    "category": "mobile",
+    "dimensions": [
+      1024,
+      1536
+    ],
+    "sha256": "253e6404d689413327ca045ab99a4491ca98914925788bbe824efe71343f7455",
+    "reference_only": false
+  },
+  {
+    "asset": "assets/mobile/02_login.png",
+    "companion": "assets/mobile/02_login.md",
+    "source_name": "02_login.png",
+    "title": "Login",
+    "category": "mobile",
+    "dimensions": [
+      1024,
+      1536
+    ],
+    "sha256": "7e14d870c2e02d60a7dca548ce7b51f73859d8d7460c0b208a8b1880b77738b7",
+    "reference_only": false
+  },
+  {
+    "asset": "assets/mobile/03_registration.png",
+    "companion": "assets/mobile/03_registration.md",
+    "source_name": "03_registration.png",
+    "title": "Create Account",
+    "category": "mobile",
+    "dimensions": [
+      1024,
+      1536
+    ],
+    "sha256": "428f3e4ce8cd3d069e49d977f455942802ccadfd4c4581563354450445191d71",
+    "reference_only": false
+  },
+  {
+    "asset": "assets/mobile/04_kyc.png",
+    "companion": "assets/mobile/04_kyc.md",
+    "source_name": "04_kyc.png",
+    "title": "KYC Details",
+    "category": "mobile",
+    "dimensions": [
+      1024,
+      1536
+    ],
+    "sha256": "02727debc5d93b38dd0d8f56afbc5e0bf660f2adf9a26c08d949f7d8ea681ad2",
+    "reference_only": false
+  },
+  {
+    "asset": "assets/mobile/05_customer_dashboard.png",
+    "companion": "assets/mobile/05_customer_dashboard.md",
+    "source_name": "05_customer_dashboard.png",
+    "title": "Customer Dashboard",
+    "category": "mobile",
+    "dimensions": [
+      1024,
+      1536
+    ],
+    "sha256": "b8fdb1dedc2f76762714200400ee1970bcf43795b0190a523f7b3b69cb0d17bc",
+    "reference_only": false
+  },
+  {
+    "asset": "assets/mobile/06_savings.png",
+    "companion": "assets/mobile/06_savings.md",
+    "source_name": "06_savings.png",
+    "title": "My Savings",
+    "category": "mobile",
+    "dimensions": [
+      1024,
+      1536
+    ],
+    "sha256": "d4924882244f7fe069918a7898abc3e1bb85f5793ae89942b6896a7c6bcbb4d7",
+    "reference_only": false
+  },
+  {
+    "asset": "assets/mobile/07_loans.png",
+    "companion": "assets/mobile/07_loans.md",
+    "source_name": "07_loans.png",
+    "title": "My Loans",
+    "category": "mobile",
+    "dimensions": [
+      1024,
+      1536
+    ],
+    "sha256": "973015fedc05b74322090f06a5ee1f69414f879ceb16361a2bea11e0dd296f7c",
+    "reference_only": false
+  },
+  {
+    "asset": "assets/mobile/08_field_officer.png",
+    "companion": "assets/mobile/08_field_officer.md",
+    "source_name": "08_field_officer.png",
+    "title": "Field Officer Dashboard",
+    "category": "mobile",
+    "dimensions": [
+      941,
+      1672
+    ],
+    "sha256": "54e5681bdb02e427eebb4b9c46044a865e261c97f286d593f6690aec36dec65c",
+    "reference_only": false
+  },
+  {
+    "asset": "assets/mobile/09_manager_dashboard.png",
+    "companion": "assets/mobile/09_manager_dashboard.md",
+    "source_name": "09_manager_dashboard.png",
+    "title": "Manager Dashboard",
+    "category": "mobile",
+    "dimensions": [
+      1080,
+      1920
+    ],
+    "sha256": "0af48b45f98624390961e56f1dd5c74f4ed428346b1d760b365938582dd101cd",
+    "reference_only": false
+  },
+  {
+    "asset": "assets/mobile/10_admin_customers.png",
+    "companion": "assets/mobile/10_admin_customers.md",
+    "source_name": "10_admin_customers.png",
+    "title": "Admin Customers",
+    "category": "mobile",
+    "dimensions": [
+      1080,
+      1920
+    ],
+    "sha256": "d7a6fb439b95e1997622d5f0bae288c619d943ae72fe2a016e14d085bc04744d",
+    "reference_only": false
+  },
+  {
+    "asset": "assets/mobile/11_super_admin_roles.png",
+    "companion": "assets/mobile/11_super_admin_roles.md",
+    "source_name": "11_super_admin_roles.png",
+    "title": "Super Admin Roles",
+    "category": "mobile",
+    "dimensions": [
+      1080,
+      1920
+    ],
+    "sha256": "f4b5f29cba577342fbaf9a943620e4985b4ae6171af1a3510a7f23ea7b152c6f",
+    "reference_only": false
+  },
+  {
+    "asset": "assets/backgrounds/01_clean_corners.png",
+    "companion": "assets/backgrounds/01_clean_corners.md",
+    "source_name": "a_clean_minimal_abstract_background_mostly_white.png",
+    "title": "Clean corner background",
+    "category": "backgrounds",
+    "dimensions": [
+      1672,
+      941
+    ],
+    "sha256": "0b9dcf8fc9c4b3b20ec97f6969252cc95819d1c5ccbc826d9d5fd426dc9584c2",
+    "reference_only": false
+  },
+  {
+    "asset": "assets/backgrounds/02_bottom_waves.png",
+    "companion": "assets/backgrounds/02_bottom_waves.md",
+    "source_name": "a_clean_minimal_abstract_background_for_a_finance.png",
+    "title": "Bottom-wave background",
+    "category": "backgrounds",
+    "dimensions": [
+      1672,
+      941
+    ],
+    "sha256": "c0faa88552099ab2749c5b8fd7b689bbdd02c966ca7e35a4155a1b46c5da0a11",
+    "reference_only": false
+  },
+  {
+    "asset": "assets/backgrounds/03_dotted_geometric.png",
+    "companion": "assets/backgrounds/03_dotted_geometric.md",
+    "source_name": "a_clean_abstract_desktop_background_wide_16_9_lig.png",
+    "title": "Dotted geometric background",
+    "category": "backgrounds",
+    "dimensions": [
+      1672,
+      941
+    ],
+    "sha256": "03e4ab74f1f78518ebb97131a1875a0f6e54ea57b474235d7c20311ef6ea0f0b",
+    "reference_only": false
+  },
+  {
+    "asset": "assets/backgrounds/04_soft_arcs.png",
+    "companion": "assets/backgrounds/04_soft_arcs.md",
+    "source_name": "a_clean_minimalist_abstract_desktop_background_ve.png",
+    "title": "Soft arcs background",
+    "category": "backgrounds",
+    "dimensions": [
+      1672,
+      941
+    ],
+    "sha256": "fc23c96cd5ae3c6553186e2ef44f83fc4db78548094cb07f70cfa52b525d2351",
+    "reference_only": false
+  },
+  {
+    "asset": "assets/backgrounds/05_green_waves.png",
+    "companion": "assets/backgrounds/05_green_waves.md",
+    "source_name": "a_clean_minimalist_abstract_desktop_background_for.png",
+    "title": "Green waves background",
+    "category": "backgrounds",
+    "dimensions": [
+      1672,
+      941
+    ],
+    "sha256": "f75b95e5886b2bee03659580b0fb0ae51c378a09455037208c3b8b573b28e6d2",
+    "reference_only": false
+  },
+  {
+    "asset": "assets/hero/independence_arch_ghana.png",
+    "companion": "assets/hero/independence_arch_ghana.md",
+    "source_name": "accra_independence_arch_and_ghana_flags.png",
+    "title": "Ghana Independence Arch",
+    "category": "hero",
+    "dimensions": [
+      1122,
+      1402
+    ],
+    "sha256": "a7a581983b1f31a742521c77873fa97df779d002564a30cdae9538a63d0d34b2",
+    "reference_only": false
+  },
+  {
+    "asset": "assets/hero/ghanaian_market_trader.png",
+    "companion": "assets/hero/ghanaian_market_trader.md",
+    "source_name": "confident_fintech_market_welcome.png",
+    "title": "Ghanaian market trader",
+    "category": "hero",
+    "dimensions": [
+      1122,
+      1402
+    ],
+    "sha256": "df470dab82984032f75b288e7a556820a13e57e3cd8f9608db89e7c8dc3ca953",
+    "reference_only": false
+  },
+  {
+    "asset": "assets/brand/otus_approved_green_logo.png",
+    "companion": "assets/brand/otus_approved_green_logo.md",
+    "source_name": "otus Micro finance logo(3).png",
+    "title": "Original supplied OTUS logo",
+    "category": "brand",
+    "dimensions": [
+      1254,
+      1254
+    ],
+    "sha256": "44f5f8dcd174dc2987a379bd1421dc92e2c8274f98bdec2c87ef721958aae866",
+    "reference_only": false
+  },
+  {
+    "asset": "assets/archive_earlier_concepts/otus_micro_finance_dashboard.png",
+    "companion": "assets/archive_earlier_concepts/otus_micro_finance_dashboard.md",
+    "source_name": "otus_micro_finance_dashboard.png",
+    "title": "Otus Micro Finance Dashboard",
+    "category": "archive_earlier_concepts",
+    "dimensions": [
+      1448,
+      1086
+    ],
+    "sha256": "9bb1ca65425dd44ac06077d9aec8a46b7cb3b56c864368f3d0803c04c501abb2",
+    "reference_only": true
+  },
+  {
+    "asset": "assets/archive_earlier_concepts/otus_roles_permissions_dashboard.png",
+    "companion": "assets/archive_earlier_concepts/otus_roles_permissions_dashboard.md",
+    "source_name": "otus_roles_permissions_dashboard.png",
+    "title": "Otus Roles Permissions Dashboard",
+    "category": "archive_earlier_concepts",
+    "dimensions": [
+      1448,
+      1086
+    ],
+    "sha256": "d67bf915b0369a1cd4d13f146d0ba6607c5a5d3c6831be1522e1f6809af60a40",
+    "reference_only": true
+  },
+  {
+    "asset": "assets/archive_earlier_concepts/otus_micro_finance_registration_screen.png",
+    "companion": "assets/archive_earlier_concepts/otus_micro_finance_registration_screen.md",
+    "source_name": "otus_micro_finance_registration_screen.png",
+    "title": "Otus Micro Finance Registration Screen",
+    "category": "archive_earlier_concepts",
+    "dimensions": [
+      941,
+      1672
+    ],
+    "sha256": "97914c8b13b3a4bae4bf719f0351dfcc70917aecca0d9ef78a4c685538571c4c",
+    "reference_only": true
+  },
+  {
+    "asset": "assets/archive_earlier_concepts/otus_micro_finance_welcome_screen.png",
+    "companion": "assets/archive_earlier_concepts/otus_micro_finance_welcome_screen.md",
+    "source_name": "otus_micro_finance_welcome_screen.png",
+    "title": "Otus Micro Finance Welcome Screen",
+    "category": "archive_earlier_concepts",
+    "dimensions": [
+      941,
+      1672
+    ],
+    "sha256": "5acc4cb48278300d7b838dcd902c8384623a9a18e3e2c1496a1c8c96cca16c5a",
+    "reference_only": true
+  },
+  {
+    "asset": "assets/archive_earlier_concepts/otus_micro_finance_kyc_form.png",
+    "companion": "assets/archive_earlier_concepts/otus_micro_finance_kyc_form.md",
+    "source_name": "otus_micro_finance_kyc_form.png",
+    "title": "Otus Micro Finance Kyc Form",
+    "category": "archive_earlier_concepts",
+    "dimensions": [
+      941,
+      1672
+    ],
+    "sha256": "69d156067ba0a1dbd5b47305462bbf682029faee3a78b2bb68aa3779900ebd2e",
+    "reference_only": true
+  },
+  {
+    "asset": "assets/archive_earlier_concepts/otus_micro_finance_customer_pwa_workflows.png",
+    "companion": "assets/archive_earlier_concepts/otus_micro_finance_customer_pwa_workflows.md",
+    "source_name": "otus_micro_finance_customer_pwa_workflows.png",
+    "title": "Otus Micro Finance Customer Pwa Workflows",
+    "category": "archive_earlier_concepts",
+    "dimensions": [
+      1448,
+      1086
+    ],
+    "sha256": "ef871dadf4d731a4b59e505cac6df904ad7ee034ec98faeeacbbbbe8013f47b8",
+    "reference_only": true
+  },
+  {
+    "asset": "assets/archive_earlier_concepts/otus_micro_finance_onboarding_workflow.png",
+    "companion": "assets/archive_earlier_concepts/otus_micro_finance_onboarding_workflow.md",
+    "source_name": "otus_micro_finance_onboarding_workflow.png",
+    "title": "Otus Micro Finance Onboarding Workflow",
+    "category": "archive_earlier_concepts",
+    "dimensions": [
+      1448,
+      1086
+    ],
+    "sha256": "6eb09375113e3fc64f933acc8a075996c34d1b7f866e5100b5c145cc2b80073c",
+    "reference_only": true
+  },
+  {
+    "asset": "assets/archive_earlier_concepts/otus_micro_finance_phase_1_dashboard_board.png",
+    "companion": "assets/archive_earlier_concepts/otus_micro_finance_phase_1_dashboard_board.md",
+    "source_name": "otus_micro_finance_phase_1_dashboard_board.png",
+    "title": "Otus Micro Finance Phase 1 Dashboard Board",
+    "category": "archive_earlier_concepts",
+    "dimensions": [
+      1448,
+      1086
+    ],
+    "sha256": "31b10038fe5f038fb958ca2d1af9fa3c9e51f69f25ba4685939faa8f18d37233",
+    "reference_only": true
+  },
+  {
+    "asset": "assets/archive_earlier_concepts/otus_micro_finance_ux_ui_concept_board.png",
+    "companion": "assets/archive_earlier_concepts/otus_micro_finance_ux_ui_concept_board.md",
+    "source_name": "otus_micro_finance_ux_ui_concept_board.png",
+    "title": "Otus Micro Finance Ux Ui Concept Board",
+    "category": "archive_earlier_concepts",
+    "dimensions": [
+      1448,
+      1086
+    ],
+    "sha256": "0c78fdb9b83f6f6c8f2aca33c9f3dafe2e187744000151c5e14b5468d96a06c6",
+    "reference_only": true
+  },
+  {
+    "asset": "assets/archive_earlier_concepts/otus_micro_finance_workflow_board.png",
+    "companion": "assets/archive_earlier_concepts/otus_micro_finance_workflow_board.md",
+    "source_name": "otus_micro_finance_workflow_board.png",
+    "title": "Otus Micro Finance Workflow Board",
+    "category": "archive_earlier_concepts",
+    "dimensions": [
+      1448,
+      1086
+    ],
+    "sha256": "21263baf5749c9e9ad25610755f5718870ff137da578ca2737d76a0bf52698cc",
+    "reference_only": true
+  },
+  {
+    "asset": "assets/archive_earlier_concepts/otus_microfinance_manager_workflow_board.png",
+    "companion": "assets/archive_earlier_concepts/otus_microfinance_manager_workflow_board.md",
+    "source_name": "otus_microfinance_manager_workflow_board.png",
+    "title": "Otus Microfinance Manager Workflow Board",
+    "category": "archive_earlier_concepts",
+    "dimensions": [
+      1448,
+      1086
+    ],
+    "sha256": "4c26663c1ca8f6eb5e9b5989b267f0768bc5e08c30dd99da5e8477c6e0cc4213",
+    "reference_only": true
+  },
+  {
+    "asset": "assets/archive_earlier_concepts/a_clean_modern_fintech_landing_page_for_otus_micr.png",
+    "companion": "assets/archive_earlier_concepts/a_clean_modern_fintech_landing_page_for_otus_micr.md",
+    "source_name": "a_clean_modern_fintech_landing_page_for_otus_micr.png",
+    "title": "A Clean Modern Fintech Landing Page For Otus Micr",
+    "category": "archive_earlier_concepts",
+    "dimensions": [
+      1672,
+      941
+    ],
+    "sha256": "c61d680518a700c65f8599b810c014ab3e89712154c320544e85eeac0c706a3c",
+    "reference_only": true
+  },
+  {
+    "asset": "assets/archive_earlier_concepts/a_clean_modern_website_hero_landing_page_for_otu.png",
+    "companion": "assets/archive_earlier_concepts/a_clean_modern_website_hero_landing_page_for_otu.md",
+    "source_name": "a_clean_modern_website_hero_landing_page_for_otu.png",
+    "title": "A Clean Modern Website Hero Landing Page For Otu",
+    "category": "archive_earlier_concepts",
+    "dimensions": [
+      1672,
+      941
+    ],
+    "sha256": "7aeed053ac7e55a79fda8d0d8bb0a103ca44da3248c03091c67f551e602cfa5b",
+    "reference_only": true
+  },
+  {
+    "asset": "assets/archive_earlier_concepts/a_polished_desktop_web_ui_for_otus_micro_finance.png",
+    "companion": "assets/archive_earlier_concepts/a_polished_desktop_web_ui_for_otus_micro_finance.md",
+    "source_name": "a_polished_desktop_web_ui_for_otus_micro_finance.png",
+    "title": "A Polished Desktop Web Ui For Otus Micro Finance",
+    "category": "archive_earlier_concepts",
+    "dimensions": [
+      1672,
+      941
+    ],
+    "sha256": "19b7a963b8c767f629a91bf649ca82b43452a9c0f40125f7ab5f028cc1418a73",
+    "reference_only": true
+  },
+  {
+    "asset": "assets/archive_earlier_concepts/a_wide_desktop_style_ui_landing_signup_page_for_ot.png",
+    "companion": "assets/archive_earlier_concepts/a_wide_desktop_style_ui_landing_signup_page_for_ot.md",
+    "source_name": "a_wide_desktop_style_ui_landing_signup_page_for_ot.png",
+    "title": "A Wide Desktop Style Ui Landing Signup Page For Ot",
+    "category": "archive_earlier_concepts",
+    "dimensions": [
+      1672,
+      941
+    ],
+    "sha256": "e2401c3a187995a503f02bb1952a7d4ce34f2591bb2ad11789d62f75c5bb6a76",
+    "reference_only": true
+  },
+  {
+    "asset": "assets/archive_earlier_concepts/a_clean_modern_dashboard_ui_for_otus_micro_finance.png",
+    "companion": "assets/archive_earlier_concepts/a_clean_modern_dashboard_ui_for_otus_micro_finance.md",
+    "source_name": "a_clean_modern_dashboard_ui_for_otus_micro_finance.png",
+    "title": "A Clean Modern Dashboard Ui For Otus Micro Finance",
+    "category": "archive_earlier_concepts",
+    "dimensions": [
+      1672,
+      941
+    ],
+    "sha256": "c452d5c0f559da526c44f443664686771e8aa51202c2c31dfa67821a7f22567a",
+    "reference_only": true
+  },
+  {
+    "asset": "assets/archive_earlier_concepts/a_polished_mobile_ui_screenshot_app_interface_fo.png",
+    "companion": "assets/archive_earlier_concepts/a_polished_mobile_ui_screenshot_app_interface_fo.md",
+    "source_name": "a_polished_mobile_ui_screenshot_app_interface_fo.png",
+    "title": "A Polished Mobile Ui Screenshot App Interface Fo",
+    "category": "archive_earlier_concepts",
+    "dimensions": [
+      1024,
+      1536
+    ],
+    "sha256": "505acda5ef550d906905cb229ed2fe9e7af66c24c6f592612934e16f823e2a1a",
+    "reference_only": true
+  }
+]

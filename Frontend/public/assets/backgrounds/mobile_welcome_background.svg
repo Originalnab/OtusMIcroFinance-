@@ -1,0 +1,45 @@
+<svg width="100%" height="100%" viewBox="0 0 480 840" fill="none" xmlns="http://www.w3.org/2000/svg" preserveAspectRatio="none">
+  <defs>
+    <!-- Top-left subtle corner gradient -->
+    <radialGradient id="topCornerGrad" cx="0%" cy="0%" r="45%" fx="0%" fy="0%">
+      <stop offset="0%" stop-color="#DCF5E2" stop-opacity="0.8" />
+      <stop offset="60%" stop-color="#F0FAF3" stop-opacity="0.4" />
+      <stop offset="100%" stop-color="#FFFFFF" stop-opacity="0" />
+    </radialGradient>
+
+    <!-- Bottom Wave 1 -->
+    <linearGradient id="mobBottomWave1" x1="0%" y1="0%" x2="100%" y2="100%">
+      <stop offset="0%" stop-color="#E2F4E7" stop-opacity="0.75" />
+      <stop offset="100%" stop-color="#D2ECD9" stop-opacity="0.4" />
+    </linearGradient>
+
+    <!-- Bottom Wave 2 -->
+    <linearGradient id="mobBottomWave2" x1="0%" y1="0%" x2="100%" y2="0%">
+      <stop offset="0%" stop-color="#CEECC0" stop-opacity="0.6" />
+      <stop offset="100%" stop-color="#EBF6ED" stop-opacity="0.3" />
+    </linearGradient>
+  </defs>
+
+  <!-- 1. Top-left soft mint glow -->
+  <rect x="0" y="0" width="300" height="260" fill="url(#topCornerGrad)" />
+
+  <!-- 2. Top-right Digital Pixel Squares Accent matching OTUS Brand -->
+  <g transform="translate(420, 20)">
+    <!-- Square 1 (Deep Green) -->
+    <rect x="18" y="0" width="22" height="22" rx="4" fill="#075B38" />
+    <!-- Square 2 (Emerald) -->
+    <rect x="0" y="24" width="18" height="18" rx="3.5" fill="#169C58" />
+    <!-- Square 3 (Lime Accent) -->
+    <rect x="20" y="44" width="14" height="14" rx="3" fill="#73C91B" />
+  </g>
+
+  <!-- 3. Bottom Graceful Wave Curves -->
+  <!-- Back wave -->
+  <path d="M -20,840 L -20,740 Q 80,710 180,750 T 400,730 Q 460,720 500,750 L 500,840 Z" fill="url(#mobBottomWave1)" />
+
+  <!-- Front wave sweeping from left -->
+  <path d="M -20,840 L -20,780 Q 90,750 210,790 T 500,770 L 500,840 Z" fill="url(#mobBottomWave2)" />
+
+  <!-- Left accent wave curve near woman's waist -->
+  <path d="M -30,520 Q 40,540 80,610 T 60,730 L -30,750 Z" fill="#DCF5E2" opacity="0.4" />
+</svg>

@@ -1,0 +1,86 @@
+@import "tailwindcss";
+
+@theme {
+  --color-otus-50: #F0FAF3;
+  --color-otus-100: #DCF5E2;
+  --color-otus-200: #B7EBC6;
+  --color-otus-300: #86DBA0;
+  --color-otus-400: #44BF74;
+  --color-otus-500: #169C58;
+  --color-otus-600: #087C45;
+  --color-otus-700: #075B38;
+  --color-otus-800: #06472F;
+  --color-otus-900: #053524;
+  --color-otus-950: #032219;
+
+  --color-lime-accent: #73C91B;
+  --color-lime-50: #F6FCE9;
+  --color-lime-100: #E7F7C3;
+  --color-lime-300: #A9E84D;
+  --color-lime-500: #73C91B;
+
+  --color-canvas: #F9FAF9;
+  --color-surface: #FFFFFF;
+  --color-subtle: #F3F6F4;
+  --color-border-hairline: #E5EBE6;
+  --color-text-main: #112017;
+  --color-text-muted: #586B60;
+
+  --color-status-error: #B91C1C;
+  --color-status-warning: #92400E;
+  --color-status-info: #0369A1;
+  --color-status-success: #075B38;
+}
+
+:root {
+  --bg-canvas: #F9FAF9;
+  --bg-surface: #FFFFFF;
+  --bg-subtle: #F3F6F4;
+  --bg-soft-green: #F0FAF3;
+  --text-primary: #112017;
+  --text-secondary: #586B60;
+  --border-default: #E5EBE6;
+  --border-subtle: #EDF2EE;
+  --brand-primary: #075B38;
+  --brand-emerald: #169C58;
+  --brand-lime: #73C91B;
+  --status-error: #B91C1C;
+  --status-warning: #92400E;
+  --status-info: #0369A1;
+  --status-success: #075B38;
+}
+
+body {
+  background-color: var(--bg-canvas);
+  color: var(--text-primary);
+  font-family: -apple-system, BlinkMacSystemFont, "Inter", "Segoe UI", Roboto, Helvetica, Arial, sans-serif;
+  margin: 0;
+  padding: 0;
+  -webkit-font-smoothing: antialiased;
+  letter-spacing: -0.011em;
+}
+
+.tabular-nums {
+  font-variant-numeric: tabular-nums;
+}
+
+/* Minimal hairline utility */
+.border-hairline {
+  border-color: #E5EBE6;
+}
+
+/* Delicate minimalist scrollbar */
+::-webkit-scrollbar {
+  width: 5px;
+  height: 5px;
+}
+::-webkit-scrollbar-track {
+  background: transparent;
+}
+::-webkit-scrollbar-thumb {
+  background: #D3DDD5;
+  border-radius: 4px;
+}
+::-webkit-scrollbar-thumb:hover {
+  background: #A9E84D;
+}

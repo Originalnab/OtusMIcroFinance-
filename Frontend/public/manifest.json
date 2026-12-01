@@ -1,0 +1,17 @@
+{
+  "short_name": "OTUS",
+  "name": "OTUS Micro Finance",
+  "icons": [
+    {
+      "src": "/assets/brand/otus_approved_green_logo.png",
+      "type": "image/png",
+      "sizes": "512x512",
+      "purpose": "any maskable"
+    }
+  ],
+  "start_url": "/",
+  "background_color": "#F8FAF9",
+  "theme_color": "#075B38",
+  "display": "standalone",
+  "orientation": "portrait"
+}

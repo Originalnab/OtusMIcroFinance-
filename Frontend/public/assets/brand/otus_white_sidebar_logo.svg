@@ -1,0 +1,51 @@
+<svg width="210" height="60" viewBox="0 0 210 60" fill="none" xmlns="http://www.w3.org/2000/svg">
+  <defs>
+    <linearGradient id="ringGrad" x1="16" y1="6" x2="54" y2="54" gradientUnits="userSpaceOnUse">
+      <stop offset="0%" stop-color="#FFFFFF"/>
+      <stop offset="55%" stop-color="#E4F5E9"/>
+      <stop offset="100%" stop-color="#73C91B"/>
+    </linearGradient>
+    <linearGradient id="leafGrad" x1="20" y1="48" x2="60" y2="48" gradientUnits="userSpaceOnUse">
+      <stop offset="0%" stop-color="#73C91B"/>
+      <stop offset="100%" stop-color="#2BB84B"/>
+    </linearGradient>
+  </defs>
+
+  <!-- OTUS Circular 'O' Ring -->
+  <path
+    d="M37 10C48.0457 10 57 18.9543 57 30C57 41.0457 48.0457 50 37 50C28.8 50 21.75 45.06 18.67 38H27.8C30.05 41.05 33.32 42.8 37 42.8C44.07 42.8 49.8 37.07 49.8 30C49.8 22.93 44.07 17.2 37 17.2C33.1 17.2 29.62 19.15 27.35 22.2H18.4C21.35 15.02 28.55 10 37 10Z"
+    fill="url(#ringGrad)"
+  />
+
+  <!-- Dynamic Green Pixel Squares on Left of 'O' -->
+  <rect x="6" y="21" width="11" height="11" rx="2" fill="#169C58"/>
+  <rect x="19" y="13" width="9" height="9" rx="1.8" fill="#FFFFFF"/>
+  <rect x="17" y="29" width="10" height="10" rx="2" fill="#73C91B"/>
+  <rect x="5" y="12" width="6" height="6" rx="1.2" fill="#73C91B"/>
+  <rect x="12" y="37" width="6" height="6" rx="1.2" fill="#2BB84B"/>
+
+  <!-- Subtle bottom swoosh -->
+  <path d="M18 52C28 47 45 47 56 52" stroke="url(#leafGrad)" stroke-width="2.5" stroke-linecap="round"/>
+
+  <!-- Bold White 'TUS' Wordmark -->
+  <text
+    x="65"
+    y="37"
+    fill="#FFFFFF"
+    font-family="Inter, system-ui, -apple-system, sans-serif"
+    font-size="33"
+    font-weight="900"
+    letter-spacing="-0.5"
+  >TUS</text>
+
+  <!-- 'MICRO FINANCE' Subtitle -->
+  <text
+    x="66"
+    y="51"
+    fill="#B7EBC6"
+    font-family="Inter, system-ui, -apple-system, sans-serif"
+    font-size="10.2"
+    font-weight="700"
+    letter-spacing="2.3"
+  >MICRO FINANCE</text>
+</svg>
