@@ -66,8 +66,9 @@ const NETWORKS: {
   },
 ]
 
+import { API_BASE } from '../../config/api'
+
 const QUICK_AMOUNTS = [50, 100, 200, 500]
-const API_BASE = 'http://127.0.0.1:8000/api/v1'
 
 export const PaystackContributionModal: React.FC<PaystackContributionModalProps> = ({
   isOpen,
