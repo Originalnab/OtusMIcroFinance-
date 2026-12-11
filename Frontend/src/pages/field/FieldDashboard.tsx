@@ -1,3 +1,4 @@
+import { WorkspaceDialog, primaryAction, secondaryAction } from '../../components/common/Workspace'
 import React, { useRef, useState, useEffect, useCallback } from 'react'
 import { Link, useLocation, useNavigate } from 'react-router-dom'
 import { formatCurrency, formatDate } from '../../services/formatters'
@@ -44,6 +45,8 @@ export const FieldDashboard: React.FC = () => {
   const [productFilter, setProductFilter] = useState<'all' | 'susu' | 'loan'>('all')
   const [searchQuery, setSearchQuery] = useState('')
   const [loading, setLoading] = useState(true)
+  const [paymentAccountId, setPaymentAccountId] = useState('')
+  const [reviewCash, setReviewCash] = useState(false)
   const [submitting, setSubmitting] = useState(false)
   const retry = useRef<{ fingerprint: string; id: string } | undefined>(undefined)
   const [errorNotice, setErrorNotice] = useState<string | null>(null)
@@ -51,9 +54,11 @@ export const FieldDashboard: React.FC = () => {
   const [modalMode, setModalMode] = useState<'susu' | 'repayment' | null>(null)
   const [selectedCustomerId, setSelectedCustomerId] = useState<string>('')
   const [amountInput, setAmountInput] = useState('')
-  const [actionSuccess, setActionSuccess] = useState(false)
+  const [actionSuccess, setActionSuccess] = useState('')
 
   const closeModal = useCallback(() => {
+    setActionSuccess('')
+    setReviewCash(false)
     setModalMode(null)
     if (location.pathname !== '/field/dashboard') {
       navigate('/field/dashboard', { replace: true })
@@ -129,6 +134,14 @@ export const FieldDashboard: React.FC = () => {
     }
   }
 
+  const paymentCustomer = customers.find((customer) => customer.id === selectedCustomerId)
+  const savingsPayment = modalMode === 'susu'
+  const paymentOptions = savingsPayment ? paymentCustomer?.savings_accounts : paymentCustomer?.active_loans
+  const defaultAccountId = savingsPayment ? paymentCustomer?.susu_account_id : paymentCustomer?.loan_id
+  const selectedAccount = paymentOptions?.find((account) => account.id === paymentAccountId) ??
+    (paymentOptions?.length === 1 ? paymentOptions[0] : undefined)
+  const paymentTarget = paymentOptions ? selectedAccount?.id : defaultAccountId
+
   const handleModalSubmit = async (e: React.FormEvent) => {
     e.preventDefault()
     setErrorNotice(null)
@@ -144,24 +157,22 @@ export const FieldDashboard: React.FC = () => {
 
     try {
       if (!activeCustomer) throw new Error('Select a customer first.')
-      const fingerprint = `${modalMode}:${activeCustomer.id}:${amt}`
+      if (!paymentTarget) throw new Error('Choose the account before confirming the payment.')
+      const fingerprint = `${modalMode}:${activeCustomer.id}:${paymentTarget}:${amt}`
       if (retry.current?.fingerprint !== fingerprint) retry.current = { fingerprint, id: crypto.randomUUID() }
       const payload = {
         request_id: retry.current.id, customer_id: activeCustomer.id, customer_name: activeCustomer.full_name,
         amount: amt, officer_id: OFFICER_ID, officer_name: OFFICER_NAME, location: activeCustomer.business_location,
       }
       const receipt = modalMode === 'susu'
-        ? await recordFieldCollection({ ...payload, account_id: activeCustomer.susu_account_id || '', collection_type: 'susu' })
-        : await recordFieldRepayment({ ...payload, loan_id: activeCustomer.loan_id || '' })
+        ? await recordFieldCollection({ ...payload, account_id: paymentTarget, collection_type: 'susu' })
+        : await recordFieldRepayment({ ...payload, loan_id: paymentTarget })
       retry.current = undefined
       toast.success('Receipt recorded', `${formatCurrency(receipt.amount)} | ${receipt.reference}`)
       // Refresh data from DB to reflect new collections, totals, and balances
       await loadDashboardData()
-      setActionSuccess(true)
-      setTimeout(() => {
-        setActionSuccess(false)
-        closeModal()
-      }, 1200)
+      setActionSuccess(receipt.reference)
+
     } catch (err: unknown) {
       const msg = err instanceof Error ? err.message : 'Action failed'
       setErrorNotice(msg)
@@ -555,20 +566,8 @@ export const FieldDashboard: React.FC = () => {
 
       {/* Cash receipt form */}
       {modalMode && (
-        <div className="fixed inset-0 bg-black/40 z-50 flex items-center justify-center p-4">
-          <div className="bg-white rounded-2xl max-w-md w-full p-6 shadow-xl border border-[#DDE7DF] space-y-4">
-            <div className="flex items-center justify-between border-b border-[#EFF4F0] pb-3">
-              <h3 className="font-bold text-[#14251B] text-base">
-                {modalMode === 'susu' ? 'Record savings collection' : 'Record loan repayment'}
-              </h3>
-              <button
-                onClick={closeModal}
-                className="text-[#526458] hover:text-[#14251B] cursor-pointer"
-              >
-                <X className="w-5 h-5" />
-              </button>
-            </div>
-
+        <WorkspaceDialog title={modalMode === 'susu' ? 'Record savings collection' : 'Record loan repayment'} busy={submitting} confirmDiscard={!actionSuccess} onClose={closeModal}>
+          <div className="space-y-4 p-5">
             {errorNotice && (
               <div className="p-3 rounded-xl bg-red-50 border border-red-200 text-red-700 text-xs flex items-center gap-2">
                 <AlertCircle className="w-4 h-4 shrink-0" />
@@ -583,18 +582,24 @@ export const FieldDashboard: React.FC = () => {
                   Receipt recorded
                 </h4>
                 <p className="text-xs text-[#526458]">
-                  Keep the receipt reference for your cash handover.
+                  Receipt reference {actionSuccess}
                 </p>
               </div>
             ) : (
-              <form onSubmit={handleModalSubmit} className="space-y-4">
+              <form onSubmit={(event) => {
+                event.preventDefault()
+                if (reviewCash) void handleModalSubmit(event)
+                else if (paymentTarget) setReviewCash(true)
+              }} className="space-y-4">
+              <fieldset hidden={reviewCash} disabled={reviewCash || submitting} className="space-y-4">
                     <div>
                       <label className="block text-xs font-semibold text-[#14251B] mb-1">
                         Assigned Customer
                       </label>
                       <select
+                        required
                         value={selectedCustomerId}
-                        onChange={(e) => setSelectedCustomerId(e.target.value)}
+                        onChange={(e) => { setSelectedCustomerId(e.target.value); setPaymentAccountId('') }}
                         className="w-full text-sm px-3 py-2 border border-[#DDE7DF] rounded-xl bg-[#F8FAF9]"
                       >
                         <option value="">Select customer</option>
@@ -606,7 +611,13 @@ export const FieldDashboard: React.FC = () => {
                         ))}
                       </select>
                     </div>
-                    <div>
+                    {paymentOptions && <label className="block text-sm">Payment account
+                  <select required className="block w-full rounded-lg border p-2" value={selectedAccount?.id ?? ''} onChange={(event) => setPaymentAccountId(event.target.value)}>
+                    <option value="">Choose account or loan</option>
+                    {paymentOptions.map((account) => <option key={account.id} value={account.id}>{account.number} / {account.product} / {formatCurrency(account.balance)}</option>)}
+                  </select>
+                </label>}
+                <div>
                       <label className="block text-xs font-semibold text-[#14251B] mb-1">
                         Amount Received (GH₵)
                       </label>
@@ -623,24 +634,26 @@ export const FieldDashboard: React.FC = () => {
 
                 <div className="flex justify-end gap-2 pt-2">
                   <button
-                    type="button"
-                    onClick={closeModal}
-                    className="px-4 py-2 border border-[#DDE7DF] rounded-xl text-xs font-semibold cursor-pointer"
-                  >
-                    Cancel
-                  </button>
-                  <button
                     type="submit"
                     disabled={submitting}
                     className="px-5 py-2 bg-[#075B38] hover:bg-[#05462A] text-white font-bold text-xs rounded-xl cursor-pointer disabled:opacity-50"
                   >
-                    {submitting ? 'Recording...' : 'Confirm'}
+                    Review payment
                   </button>
                 </div>
+              </fieldset>
+                {reviewCash && <section className="space-y-3 text-sm" aria-label="Confirm payment">
+                  <p>Record <strong>{formatCurrency(Number(amountInput))}</strong> for <strong>{customers.find((customer) => customer.id === selectedCustomerId)?.full_name}</strong> as a {modalMode === 'susu' ? 'savings collection' : 'loan repayment'}?</p>
+                  {selectedAccount && <p>Account {selectedAccount.number} / {selectedAccount.product}</p>}
+                  <div className="flex gap-2">
+                    <button type="button" autoFocus className={secondaryAction} disabled={submitting} onClick={() => setReviewCash(false)}>Edit payment</button>
+                    <button type="submit" className={primaryAction} disabled={submitting}>{submitting ? 'Recording...' : 'Confirm payment'}</button>
+                  </div>
+                </section>}
               </form>
             )}
-          </div>
-        </div>
+                    </div>
+        </WorkspaceDialog>
       )}
     </div>
   )

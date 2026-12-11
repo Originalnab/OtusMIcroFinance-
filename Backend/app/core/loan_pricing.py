@@ -89,8 +89,12 @@ def price_product(product, amount, months, start):
     if options and option is None:
         raise HTTPException(422, "Choose a published repayment option")
     option = option or {}
+    effective_on = getattr(product, "pricing_effective_on", None)
+    active_rate = (product.scheduled_interest_rate
+                   if effective_on and effective_on <= start and product.scheduled_interest_rate is not None
+                   else product.interest_rate)
     inputs = {
-        "rate": product.interest_rate if option.get("interest_rate") is None else option["interest_rate"],
+        "rate": active_rate if option.get("interest_rate") is None else option["interest_rate"],
         "fixed_interest": product.fixed_interest_amount if option.get("fixed_interest_amount") is None else option["fixed_interest_amount"],
         "fee_rate": product.processing_fee_pct,
     }

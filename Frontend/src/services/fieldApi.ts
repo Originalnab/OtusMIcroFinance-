@@ -2,7 +2,11 @@ import { authFetch } from './session'
 import { API_BASE } from '../config/api'
 export { API_BASE }
 
+export type FieldPaymentAccount = { id: string; number: string; product: string; balance: number }
+
 export interface FieldAssignedCustomer {
+  savings_accounts?: FieldPaymentAccount[]
+  active_loans?: FieldPaymentAccount[]
   id: string
   account_number: string
   full_name: string
@@ -20,6 +24,7 @@ export interface FieldAssignedCustomer {
 }
 
 export interface CollectionRecord {
+  handover_reference?: string | null
   id: string
   reference: string
   customer_id: string

@@ -9,6 +9,7 @@ from decimal import Decimal
 from types import SimpleNamespace
 import json
 import random
+import secrets
 import uuid
 
 from app.db.session import get_db
@@ -47,6 +48,11 @@ from app.schemas.schemas import (
     SavingsAccountCreate,
     LoanRepayRequest,
     UserCreate,
+    HandoverDifferenceRequest,
+    StaffCredentialSetup,
+    RecoveryRedemption,
+    ReceiptCorrectionRequest,
+    ReceiptCorrectionDecision,
     UserBase,
     BatchReconcileRequest,
     AuditEventOut,
@@ -59,10 +65,11 @@ from app.schemas.schemas import (
     FieldDailySummaryOut,
     FinancialProductCreate,
     FinancialProductUpdate,
+    ScheduledLoanRate,
     FinancialProductOut,
 )
 from app.core.config import settings
-from app.core.auth import DEMO_AUTH, current_user, customer_for_user, issue_session, require_roles, verify_password
+from app.core.auth import DEMO_AUTH, current_user, customer_for_user, hash_password, issue_session, password_record, require_roles, verify_password
 from app.core.loan_pricing import installment_share, money, price_product, quote_product, recalculate, validate_options
 from app.core.loan_offers import build_offer
 
@@ -101,15 +108,57 @@ def login(req: LoginRequest, db: Session = Depends(get_db)):
         if identifier.startswith("+"):
             identifier = identifier.replace(" ", "")
         user = db.query(User).filter_by(identifier=identifier, is_active=True).first()
-        if not verify_password(identifier, req.password):
+        if not verify_password(identifier, req.password, user.password_hash if user else None):
             user = None
     if not user:
         raise HTTPException(401, "Invalid sign-in credentials")
     return {
-        "access_token": issue_session(user.id),
+        "access_token": issue_session(user.id, user.session_version),
         "token_type": "bearer",
         "user": session_user(db, user),
     }
+
+
+@api_router.post("/auth/recovery/redeem")
+def redeem_recovery(req: RecoveryRedemption, db: Session = Depends(get_db)):
+    digest = hashlib.sha256(req.code.strip().encode()).hexdigest()
+    now = datetime.utcnow()
+    target = db.query(User).filter(User.recovery_digest == digest, User.recovery_expires_at > now,
+                                   User.is_active.is_(True)).first()
+    if not target:
+        raise HTTPException(400, "This recovery code is invalid or expired")
+    updated = db.query(User).filter(User.id == target.id, User.recovery_digest == digest,
+                                   User.recovery_expires_at > datetime.utcnow(), User.is_active.is_(True)).update({
+        "password_hash": hash_password(req.password), "session_version": User.session_version + 1,
+        "recovery_digest": None, "recovery_expires_at": None,
+    }, synchronize_session=False)
+    if updated != 1:
+        raise HTTPException(400, "This recovery code is invalid or expired")
+    db.add(AuditEvent(actor_id=target.id, actor_name=target.full_name, actor_role=target.role,
+        action="REDEEM_RECOVERY_CODE", target_entity="User", target_id=target.id,
+        correlation_id=target.id, details="Password changed and previous sessions revoked"))
+    db.commit()
+    return {"status": "ok"}
+
+
+@api_router.post("/auth/recovery/customers/{customer_id}")
+def issue_customer_recovery(customer_id: str, db: Session = Depends(get_db),
+    user: User = Depends(require_roles("admin")),
+):
+    customer = db.query(Customer).filter_by(id=customer_id, branch_id=user.branch_id).first()
+    target = db.get(User, customer.user_id) if customer and customer.user_id else None
+    if not target or target.branch_id != user.branch_id or target.role != "customer" or not target.is_active:
+        raise HTTPException(404, "Active customer sign-in not found")
+    if customer.kyc_status not in {"verified", "verified_manual"}:
+        raise HTTPException(422, "Verify the customer's identity before issuing recovery")
+    code = secrets.token_urlsafe(24)
+    target.recovery_digest = hashlib.sha256(code.encode()).hexdigest()
+    target.recovery_expires_at = datetime.utcnow() + timedelta(minutes=15)
+    db.add(AuditEvent(actor_id=user.id, actor_name=user.full_name, actor_role=user.role,
+        action="ISSUE_RECOVERY_CODE", target_entity="User", target_id=target.id,
+        correlation_id=target.id, details="Issued a branch recovery code after identity check"))
+    db.commit()
+    return {"code": code, "expires_in_minutes": 15}
 
 
 @api_router.get("/auth/me")
@@ -195,6 +244,45 @@ def create_customer(req: CustomerCreate, db: Session = Depends(get_db),
     db.commit()
     db.refresh(cust)
     return cust
+
+
+@api_router.post("/customers/{customer_id}/credential-setup", response_model=CustomerOut)
+def setup_customer_credentials(customer_id: str, req: StaffCredentialSetup, db: Session = Depends(get_db),
+    user: User = Depends(require_roles("admin")),
+):
+    customer = db.query(Customer).filter_by(id=customer_id, branch_id=user.branch_id).first()
+    if not customer:
+        raise HTTPException(404, "Customer not found")
+    if customer.kyc_status not in {"verified", "verified_manual"}:
+        raise HTTPException(422, "Verify the customer's identity before setting up sign-in")
+    if customer.user_id:
+        raise HTTPException(409, "This customer already has a linked sign-in account")
+    identifier = "".join(customer.phone.split())
+    if not identifier or db.query(User).filter_by(identifier=identifier).first():
+        raise HTTPException(409, "This phone number cannot be used for a new sign-in")
+    account = User(id=str(uuid.uuid4()), identifier=identifier, full_name=customer.full_name,
+                   role="customer", branch_id=user.branch_id, is_active=True, password_hash=hash_password(req.password))
+    db.add(account)
+    try:
+        db.flush()
+        changed = db.query(Customer).filter(
+            Customer.id == customer.id, Customer.user_id.is_(None), Customer.kyc_status.in_(["verified", "verified_manual"]),
+        ).update({"user_id": account.id}, synchronize_session=False)
+        if changed != 1:
+            raise HTTPException(409, "The customer record changed. Refresh the record and try again")
+        db.add(AuditEvent(
+            actor_id=user.id, actor_name=user.full_name, actor_role=user.role, action="SET_UP_CUSTOMER_CREDENTIALS",
+            target_entity="Customer", target_id=customer.id, correlation_id=customer.id, details="Customer sign-in created after identity verification",
+        ))
+        db.commit()
+    except IntegrityError:
+        db.rollback()
+        raise HTTPException(409, "This phone number is already linked to a sign-in")
+    except HTTPException:
+        db.rollback()
+        raise
+    db.refresh(customer)
+    return customer
 
 
 @api_router.put("/customers/{customer_id}", response_model=CustomerOut)
@@ -360,6 +448,19 @@ def assignment_quote(
     if not product or product.branch_id != user.branch_id:
         raise HTTPException(404, "Loan product not found")
     return published_loan_quote(db, req.product_id, req.amount, req.term_months)
+
+
+@api_router.post("/products/loan-preview", response_model=LoanQuoteResponse)
+def preview_product_quote(
+    req: LoanQuoteRequest, db: Session = Depends(get_db),
+    user: User = Depends(require_roles("manager", "admin")),
+):
+    product = db.get(FinancialProduct, req.product_id)
+    if not product or product.branch_id != user.branch_id or product.category not in {"individual_loan", "group_loan"}:
+        raise HTTPException(404, "Loan product not found")
+    start = ghana_today()
+    pricing = price_product(product, req.amount, req.term_months, start)
+    return {**pricing, "estimated_apr": build_offer(pricing, start)["estimated_apr"]}
 
 
 @api_router.get("/loans")
@@ -979,8 +1080,10 @@ def get_assigned_customers(
 
     results = []
     for c in customers:
-        sav = db.query(SavingsAccount).filter(SavingsAccount.customer_id == c.id).first()
-        loan = db.query(Loan).filter(Loan.customer_id == c.id).first()
+        savings = db.query(SavingsAccount).filter_by(customer_id=c.id, status="active").order_by(SavingsAccount.account_number).all()
+        loans = db.query(Loan).filter(Loan.customer_id == c.id, Loan.outstanding_balance > 0).order_by(Loan.loan_number).all()
+        sav = savings[0] if savings else None
+        loan = loans[0] if loans else None
 
         products = []
         if loan:
@@ -1001,6 +1104,8 @@ def get_assigned_customers(
                 kyc_status=c.kyc_status,
                 outstanding_loan=loan.outstanding_balance if loan else None,
                 susu_balance=sav.confirmed_balance if sav else None,
+                savings_accounts=[dict(id=item.id, number=item.account_number, product=item.product_name, balance=item.confirmed_balance) for item in savings],
+                active_loans=[dict(id=item.id, number=item.loan_number, product=item.product_name, balance=item.outstanding_balance) for item in loans],
                 susu_account_id=sav.id if sav else None,
                 loan_id=loan.id if loan else None,
                 products=", ".join(products) if products else "None",
@@ -1089,19 +1194,20 @@ def get_field_daily_summary(
     user: User = Depends(require_roles("field_officer")),
 ):
     receipts = today_receipts(db, user).all()
+    posted_receipts = [receipt for receipt in receipts if receipt.status != "reversed"]
 
-    susu_total = sum(c.amount for c in receipts if c.collection_type == "susu")
-    repayment_total = sum(c.amount for c in receipts if c.collection_type == "repayment")
+    susu_total = sum(c.amount for c in posted_receipts if c.collection_type == "susu")
+    repayment_total = sum(c.amount for c in posted_receipts if c.collection_type == "repayment")
     total_collected = susu_total + repayment_total
 
-    susu_count = sum(1 for c in receipts if c.collection_type == "susu")
-    repayment_count = sum(1 for c in receipts if c.collection_type == "repayment")
+    susu_count = sum(1 for c in posted_receipts if c.collection_type == "susu")
+    repayment_count = sum(1 for c in posted_receipts if c.collection_type == "repayment")
 
     return FieldDailySummaryOut(
         susu_total=susu_total,
         repayment_total=repayment_total,
         total_collected=total_collected,
-        receipts_count=len(receipts),
+        receipts_count=len(posted_receipts),
         susu_count=susu_count,
         repayment_count=repayment_count,
         date=str(ghana_today()),
@@ -1112,6 +1218,44 @@ def get_field_daily_summary(
 
 
 # ── 6. Manager Reconciliation to General Ledger ──────────────────────────────
+
+@api_router.get("/manager/handover-differences", response_model=List[AuditEventOut])
+def list_handover_differences(db: Session = Depends(get_db),
+    user: User = Depends(require_roles("manager")),
+):
+    return db.query(AuditEvent).join(User, AuditEvent.target_id == User.id).filter(
+        User.branch_id == user.branch_id, AuditEvent.action == "RECORD_HANDOVER_DIFFERENCE",
+    ).order_by(AuditEvent.timestamp.desc()).limit(100).all()
+
+
+@api_router.post("/manager/handover-differences", response_model=AuditEventOut)
+def record_handover_difference(req: HandoverDifferenceRequest, db: Session = Depends(get_db),
+    user: User = Depends(require_roles("manager")),
+):
+    receipt_ids = sorted(set(req.receipt_ids))
+    receipts = db.query(Collection).join(Customer, Collection.customer_id == Customer.id).filter(
+        Customer.branch_id == user.branch_id, Collection.id.in_(receipt_ids),
+        Collection.status == "pending_reconciliation", Collection.collection_method == "cash",
+    ).all()
+    if len(receipts) != len(receipt_ids) or len({item.officer_id for item in receipts}) != 1:
+        raise HTTPException(409, "Refresh the handover and select one officer's pending receipts")
+    expected = sum((money(item.amount) for item in receipts), Decimal(0))
+    received = money(req.cash_received)
+    if expected == received or not req.notes.strip():
+        raise HTTPException(422, "Record a difference and enter a follow-up note")
+    event = AuditEvent(
+        actor_id=user.id, actor_name=user.full_name, actor_role=user.role, action="RECORD_HANDOVER_DIFFERENCE",
+        target_entity="User", target_id=receipts[0].officer_id,
+        correlation_id=f"DIFF-{uuid.uuid4().hex[:12].upper()}",
+        details=json.dumps({"expected": str(expected), "received": str(received),
+                            "difference": str(received - expected), "receipt_references": sorted(item.reference for item in receipts),
+                            "note": req.notes.strip()}),
+    )
+    db.add(event)
+    db.commit()
+    db.refresh(event)
+    return event
+
 
 @api_router.post("/manager/reconcile-batch")
 def reconcile_manager_batch(req: BatchReconcileRequest, db: Session = Depends(get_db),
@@ -1140,7 +1284,7 @@ def reconcile_manager_batch(req: BatchReconcileRequest, db: Session = Depends(ge
         raise HTTPException(422, "Cash received must match the receipt total")
     changed = db.query(Collection).filter(
         Collection.id.in_(receipt_ids), Collection.status == "pending_reconciliation",
-    ).update({"status": "reconciled"}, synchronize_session=False)
+    ).update({"status": "reconciled", "handover_reference": reference}, synchronize_session=False)
     if changed != len(receipt_ids):
         db.rollback()
         existing = db.query(JournalEntry).filter_by(reference=reference).first()
@@ -1169,6 +1313,13 @@ def reconcile_manager_batch(req: BatchReconcileRequest, db: Session = Depends(ge
     return result()
 
 
+def user_access_view(target):
+    return UserBase(
+        id=target.id, identifier=target.identifier, full_name=target.full_name, role=target.role,
+        is_active=target.is_active, credentials_configured=bool(target.password_hash or password_record(target.identifier)),
+    )
+
+
 @api_router.get("/users", response_model=List[UserBase])
 def list_users(role: Optional[str] = None, db: Session = Depends(get_db),
     user: User = Depends(require_roles("manager", "admin", "super_admin")),
@@ -1178,7 +1329,7 @@ def list_users(role: Optional[str] = None, db: Session = Depends(get_db),
         query = query.filter(User.branch_id == user.branch_id, User.role != "super_admin")
     if role:
         query = query.filter(User.role == role)
-    return query.all()
+    return [user_access_view(target) for target in query.all()]
 
 
 @api_router.post("/users", response_model=UserBase)
@@ -1195,6 +1346,7 @@ def create_user(req: UserCreate, db: Session = Depends(get_db),
     user = User(
         id=u_id,
         identifier=req.identifier,
+        password_hash=hash_password(req.initial_password) if req.initial_password else None,
         full_name=req.full_name,
         role=req.role,
         branch_id=actor.branch_id,
@@ -1207,7 +1359,33 @@ def create_user(req: UserCreate, db: Session = Depends(get_db),
     ))
     db.commit()
     db.refresh(user)
-    return user
+    return user_access_view(user)
+
+
+@api_router.post("/users/{user_id}/credential-setup", response_model=UserBase)
+def setup_staff_credentials(user_id: str, req: StaffCredentialSetup, db: Session = Depends(get_db),
+    user: User = Depends(require_roles("admin", "super_admin")),
+):
+    target = db.get(User, user_id)
+    if not target or target.branch_id != user.branch_id:
+        raise HTTPException(404, "Staff account not found")
+    roles = {"staff", "field_officer", "manager"} | ({"admin"} if user.role == "super_admin" else set())
+    if target.role not in roles or target.id == user.id:
+        raise HTTPException(403, "You cannot set up access for this account")
+    if password_record(target.identifier) or target.password_hash:
+        raise HTTPException(409, "This account already has sign-in credentials")
+    changed = db.query(User).filter(User.id == user_id, User.password_hash.is_(None)).update(
+        {"password_hash": hash_password(req.password)}, synchronize_session=False,
+    )
+    if changed != 1:
+        raise HTTPException(409, "This account already has sign-in credentials")
+    db.add(AuditEvent(
+        actor_id=user.id, actor_name=user.full_name, actor_role=user.role, action="SET_UP_STAFF_CREDENTIALS",
+        target_entity="User", target_id=user_id, correlation_id=user_id, details="Initial sign-in credentials configured",
+    ))
+    db.commit()
+    db.refresh(target)
+    return user_access_view(target)
 
 
 @api_router.patch("/users/{user_id}/toggle-active")
@@ -1250,6 +1428,128 @@ def create_collection(req: CollectionCreate, db: Session = Depends(get_db),
     ), db, user)
 
 
+@api_router.get("/manager/receipt-corrections", response_model=List[AuditEventOut])
+def list_receipt_corrections(db: Session = Depends(get_db),
+    user: User = Depends(require_roles("manager")),
+):
+    decided = db.query(AuditEvent.target_id).filter(AuditEvent.target_entity == "Collection",
+        AuditEvent.action.in_(["APPROVE_RECEIPT_REVERSAL", "DECLINE_RECEIPT_CORRECTION"]))
+    return db.query(AuditEvent).join(Collection, AuditEvent.target_id == Collection.id).join(
+        Customer, Collection.customer_id == Customer.id,
+    ).filter(Customer.branch_id == user.branch_id, AuditEvent.action == "REQUEST_RECEIPT_CORRECTION",
+             ~AuditEvent.target_id.in_(decided)).order_by(
+        AuditEvent.timestamp.desc(),
+    ).limit(100).all()
+
+
+@api_router.post("/collections/{receipt_id}/correction-request", response_model=AuditEventOut)
+def request_receipt_correction(receipt_id: str, req: ReceiptCorrectionRequest, db: Session = Depends(get_db),
+    user: User = Depends(require_roles("staff", "manager")),
+):
+    receipt = db.query(Collection).join(Customer, Collection.customer_id == Customer.id).filter(
+        Collection.id == receipt_id, Customer.branch_id == user.branch_id,
+    ).first()
+    if not receipt:
+        raise HTTPException(404, "Receipt not found")
+    if not req.reason.strip():
+        raise HTTPException(422, "Enter the reason for requesting a correction")
+    event_id = str(uuid.uuid5(uuid.NAMESPACE_URL, "otus:cash-correction:" + receipt.id))
+    if db.get(AuditEvent, event_id):
+        raise HTTPException(409, "This receipt already has a correction request")
+    event = AuditEvent(
+        id=event_id, actor_id=user.id, actor_name=user.full_name, actor_role=user.role,
+        action="REQUEST_RECEIPT_CORRECTION", target_entity="Collection", target_id=receipt.id,
+        details=req.reason.strip(), correlation_id=receipt.reference,
+    )
+    db.add(event)
+    try:
+        db.commit()
+    except IntegrityError:
+        db.rollback()
+        raise HTTPException(409, "This receipt already has a correction request")
+    db.refresh(event)
+    return event
+
+
+@api_router.post("/manager/receipt-corrections/{request_id}/decision", response_model=AuditEventOut)
+def decide_receipt_correction(request_id: str, req: ReceiptCorrectionDecision, db: Session = Depends(get_db),
+    user: User = Depends(require_roles("manager")),
+):
+    original = db.get(AuditEvent, request_id)
+    receipt = db.query(Collection).join(Customer, Collection.customer_id == Customer.id).filter(
+        Collection.id == original.target_id, Customer.branch_id == user.branch_id,
+    ).first() if original and original.action == "REQUEST_RECEIPT_CORRECTION" else None
+    if not receipt:
+        raise HTTPException(404, "Correction request not found")
+    if not req.reason.strip():
+        raise HTTPException(422, "Enter the reason for your decision")
+    decision_id = str(uuid.uuid5(uuid.NAMESPACE_URL, "otus:cash-correction-decision:" + request_id))
+    if db.get(AuditEvent, decision_id):
+        raise HTTPException(409, "A decision is already recorded")
+    reversal = None
+    try:
+        if req.approve:
+            reversal = reverse_cash_receipt(db, receipt)
+        event = AuditEvent(id=decision_id, actor_id=user.id, actor_name=user.full_name, actor_role=user.role,
+            action="APPROVE_RECEIPT_REVERSAL" if req.approve else "DECLINE_RECEIPT_CORRECTION",
+            target_entity="Collection", target_id=receipt.id, correlation_id=receipt.reference,
+            details=f"{req.reason.strip()} | Reversal {reversal}" if reversal else req.reason.strip())
+        db.add(event)
+        db.commit()
+    except IntegrityError:
+        db.rollback()
+        raise HTTPException(409, "A decision is already recorded")
+    except HTTPException:
+        db.rollback()
+        raise
+    db.refresh(event)
+    return event
+
+
+def reverse_cash_receipt(db, receipt):
+    sources = {
+        ("susu", "pending_reconciliation", "cash"): "FIELD_COLLECTION",
+        ("susu", "posted", "teller_cash"): "TELLER_DEPOSIT",
+        ("repayment", "pending_reconciliation", "cash"): "FIELD_REPAYMENT",
+    }
+    source = sources.get((receipt.collection_type, receipt.status, receipt.collection_method))
+    journal = db.query(JournalEntry).filter_by(reference=receipt.reference, source_type=source, is_balanced=True).first() if source else None
+    if not journal:
+        raise HTTPException(422, "This receipt requires a separate accounting review")
+    lines = db.query(JournalLine).filter_by(entry_id=journal.id).all()
+    amount = cash_amount(receipt.amount)
+    if (sum(line.debit_pesewas for line in lines) != int(amount * 100)
+            or sum(line.credit_pesewas for line in lines) != int(amount * 100)):
+        raise HTTPException(409, "The receipt does not match its journal")
+    changed = db.query(Collection).filter_by(id=receipt.id, status=receipt.status).update(
+        {"status": "reversed"}, synchronize_session=False)
+    if changed != 1:
+        raise HTTPException(409, "The receipt changed before it could be reversed")
+    if receipt.collection_type == "susu":
+        changed = db.query(SavingsAccount).filter(
+            SavingsAccount.id == receipt.account_id, SavingsAccount.customer_id == receipt.customer_id,
+            SavingsAccount.confirmed_balance >= float(amount),
+        ).update({SavingsAccount.confirmed_balance: func.round(
+            cast(SavingsAccount.confirmed_balance - float(amount), Numeric), 2)})
+    else:
+        loan = db.query(Loan).filter_by(id=receipt.account_id, customer_id=receipt.customer_id).first()
+        if not loan or loan.status not in {"active", "in_arrears", "overdue"} or money(loan.total_paid) < amount:
+            raise HTTPException(422, "This loan requires a separate accounting review")
+        changed = db.query(Loan).filter_by(id=loan.id, status=loan.status,
+            outstanding_balance=loan.outstanding_balance, total_paid=loan.total_paid).update({
+                "total_paid": float(money(loan.total_paid) - amount),
+                "outstanding_balance": float(money(loan.outstanding_balance) + amount),
+            })
+    if changed != 1:
+        raise HTTPException(409, "The account balance changed or cannot cover the reversal")
+    entry = JournalEntry(id=str(uuid.uuid4()), reference="REV-" + receipt.id, source_type="RECEIPT_REVERSAL",
+                         description="Reversal of " + receipt.reference)
+    db.add(entry)
+    db.add_all([JournalLine(entry_id=entry.id, account_name=line.account_name,
+                            debit_pesewas=line.credit_pesewas, credit_pesewas=line.debit_pesewas) for line in lines])
+    return entry.reference
+
+
 @api_router.get("/audit-events", response_model=List[AuditEventOut])
 def list_audit_events(db: Session = Depends(get_db),
     user: User = Depends(require_roles("super_admin")),
@@ -1261,10 +1561,15 @@ def list_audit_events(db: Session = Depends(get_db),
 
 @api_router.get("/reports/loan-collections")
 def loan_collections_report(
+    days_ahead: int = 30,
     db: Session = Depends(get_db),
     user: User = Depends(require_roles("manager", "admin")),
 ):
     today = ghana_today()
+    if not 0 <= days_ahead <= 90:
+        raise HTTPException(422, "Choose a reporting window from 0 to 90 days")
+    horizon = today + timedelta(days=days_ahead)
+    upcoming = Decimal(0)
     rows = []
     due_today = Decimal(0)
     overdue = Decimal(0)
@@ -1279,25 +1584,29 @@ def loan_collections_report(
         for installment in schedule:
             due_date = date.fromisoformat(installment["due_date"])
             remaining = money(installment["remaining"])
-            if due_date > today or not remaining:
+            if due_date > horizon or not remaining:
                 continue
             if due_date == today:
                 due_today += remaining
-            else:
+            elif due_date < today:
                 overdue += remaining
+            else:
+                upcoming += remaining
             rows.append({
                 "loan_id": loan.id,
                 "loan_number": loan.loan_number,
                 "customer_name": loan.customer_name,
                 "product_name": loan.product_name,
                 "due_date": installment["due_date"],
-                "days_overdue": (today - due_date).days,
+                "days_overdue": max(0, (today - due_date).days),
                 "amount_due": float(remaining),
             })
     return {
         "as_of": today.isoformat(),
         "due_today": float(due_today),
         "overdue": float(overdue),
+        "upcoming": float(upcoming),
+        "through": horizon.isoformat(),
         "loans_without_schedule": without_schedule,
         "installments": sorted(rows, key=lambda row: (row["due_date"], row["loan_number"])),
     }
@@ -1322,6 +1631,37 @@ def get_daily_summary(db: Session = Depends(get_db),
     }
 
 
+@api_router.get("/governance/permissions")
+def governance_permissions(user: User = Depends(require_roles("super_admin"))):
+    actions = {
+        ("GET", "/customers"): "List branch customers",
+        ("POST", "/customers"): "Register a customer",
+        ("POST", "/users"): "Create a staff account",
+        ("PATCH", "/users/{user_id}/toggle-active"): "Change staff access",
+        ("POST", "/products"): "Create a product",
+        ("PUT", "/products/{product_id}"): "Edit a product",
+        ("POST", "/loans/applications"): "Submit a loan application",
+        ("POST", "/savings/deposits"): "Record a counter deposit",
+        ("POST", "/field/collections"): "Record field savings",
+        ("POST", "/field/repayments"): "Record field repayment",
+        ("POST", "/loans/applications/{application_id}/review"): "Review a loan application",
+        ("POST", "/manager/reconcile-batch"): "Confirm cash handover",
+        ("GET", "/reports/loan-collections"): "View loan collections report",
+        ("GET", "/audit-events"): "View audit history",
+    }
+    rows = []
+    for route in api_router.routes:
+        for method in getattr(route, "methods", set()):
+            label = actions.get((method, route.path))
+            if not label:
+                continue
+            for dependency in route.dependant.dependencies:
+                roles = getattr(dependency.call, "allowed_roles", None)
+                if roles:
+                    rows.append({"action": label, "roles": roles})
+    return rows
+
+
 @api_router.get("/governance/stats")
 def get_governance_stats(db: Session = Depends(get_db),
     user: User = Depends(require_roles("super_admin")),
@@ -1330,7 +1670,21 @@ def get_governance_stats(db: Session = Depends(get_db),
     loan_count = db.query(Loan).filter(Loan.outstanding_balance > 0).count()
     collection_count = db.query(Collection).count()
     audit_count = db.query(AuditEvent).count()
+    branch_counts = []
+    for branch in db.query(Branch).order_by(Branch.name).all():
+        branch_counts.append({
+            "id": branch.id, "name": branch.name,
+            "customers": db.query(Customer).filter_by(branch_id=branch.id).count(),
+            "open_loans": db.query(Loan).join(Customer, Loan.customer_id == Customer.id).filter(
+                Customer.branch_id == branch.id, Loan.outstanding_balance > 0,
+            ).count(),
+            "receipts": db.query(Collection).join(Customer, Collection.customer_id == Customer.id).filter(
+                Customer.branch_id == branch.id,
+            ).count(),
+        })
     return {
+        "as_of": ghana_today().isoformat(),
+        "branches": branch_counts,
         "active_clients": customer_count,
         "active_loans": loan_count,
         "total_collections": collection_count,
@@ -1482,9 +1836,19 @@ def update_product(
     validate_options(*(update_data.get(field, getattr(prod, field)) for field in (
         "repayment_options", "min_tenure_months", "max_tenure_months", "repayment_frequency", "interest_calc_method",
     )))
+    changes = {field: {"before": getattr(prod, field), "after": value}
+               for field, value in update_data.items() if getattr(prod, field) != value}
+    if not changes:
+        return prod
     for field, val in update_data.items():
         setattr(prod, field, val)
 
+    if "interest_rate" in changes or prod.interest_calc_method == "fixed" or prod.category == "savings":
+        if prod.pricing_effective_on:
+            changes["pricing_effective_on"] = {"before": str(prod.pricing_effective_on), "after": None}
+            changes["scheduled_interest_rate"] = {"before": prod.scheduled_interest_rate, "after": None}
+        prod.pricing_effective_on = None
+        prod.scheduled_interest_rate = None
     prod.updated_at = datetime.utcnow()
 
     audit = AuditEvent(
@@ -1495,13 +1859,50 @@ def update_product(
         action="UPDATE_FINANCIAL_PRODUCT",
         target_entity="FinancialProduct",
         target_id=product_id,
-        details=f"Updated product parameters for '{prod.name}' ({prod.code})",
+        details=json.dumps(changes),
         correlation_id=product_id,
     )
     db.add(audit)
     db.commit()
     db.refresh(prod)
     return prod
+
+
+@api_router.put("/products/{product_id}/scheduled-rate", response_model=FinancialProductOut)
+def schedule_loan_rate(product_id: str, req: ScheduledLoanRate, db: Session = Depends(get_db),
+    user: User = Depends(require_roles("manager", "admin")),
+):
+    product = db.query(FinancialProduct).filter_by(id=product_id, branch_id=user.branch_id).first()
+    if not product:
+        raise HTTPException(404, "Loan product not found")
+    if product.category not in {"individual_loan", "group_loan"} or product.interest_calc_method == "fixed" or product.status == "archived":
+        raise HTTPException(422, "Only percentage-priced loan products can schedule a base rate")
+    if req.effective_on <= ghana_today():
+        raise HTTPException(422, "Choose a future date in Ghana")
+    old_rate = product.scheduled_interest_rate
+    old_date = product.pricing_effective_on
+    if old_date and old_date <= ghana_today() and old_rate is not None:
+        product.interest_rate = old_rate
+    product.scheduled_interest_rate = req.rate
+    product.pricing_effective_on = req.effective_on
+    db.add(AuditEvent(actor_id=user.id, actor_name=user.full_name, actor_role=user.role,
+        action="SCHEDULE_LOAN_BASE_RATE", target_entity="FinancialProduct", target_id=product.id, correlation_id=product.id,
+        details=json.dumps({"scheduled_interest_rate": {"before": old_rate, "after": req.rate},
+                            "pricing_effective_on": {"before": str(old_date) if old_date else None, "after": str(req.effective_on)}})))
+    db.commit()
+    db.refresh(product)
+    return product
+
+
+@api_router.get("/products/{product_id}/history", response_model=List[AuditEventOut])
+def product_history(product_id: str, db: Session = Depends(get_db),
+    user: User = Depends(require_roles("manager", "admin")),
+):
+    if not db.query(FinancialProduct).filter_by(id=product_id, branch_id=user.branch_id).first():
+        raise HTTPException(404, "Financial product not found")
+    return db.query(AuditEvent).filter_by(target_entity="FinancialProduct", target_id=product_id).order_by(
+        AuditEvent.timestamp.desc(), AuditEvent.id.desc()
+    ).limit(100).all()
 
 
 @api_router.patch("/products/{product_id}/toggle-status")

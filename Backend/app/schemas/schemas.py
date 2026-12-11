@@ -5,6 +5,7 @@ from uuid import UUID
 
 
 class UserBase(BaseModel):
+    credentials_configured: bool = False
     id: str
     identifier: str
     full_name: str
@@ -19,6 +20,7 @@ class LoginRequest(BaseModel):
 
 
 class CustomerOut(BaseModel):
+    sign_in_linked: bool = False
     id: str
     account_number: str
     full_name: str
@@ -76,6 +78,8 @@ class AuditEventOut(BaseModel):
     action: str
     details: str
     correlation_id: str
+    target_entity: str
+    target_id: str
 
     class Config:
         from_attributes = True
@@ -102,7 +106,16 @@ class PaystackVerifyRequest(BaseModel):
 
 # ── Field Officer Schemas ────────────────────────────────────────────────────
 
+class FieldPaymentAccount(BaseModel):
+    id: str
+    number: str
+    product: str
+    balance: float
+
+
 class FieldAssignedCustomerOut(BaseModel):
+    savings_accounts: list[FieldPaymentAccount] = Field(default_factory=list)
+    active_loans: list[FieldPaymentAccount] = Field(default_factory=list)
     id: str
     account_number: str
     full_name: str
@@ -160,6 +173,7 @@ class CollectionOut(BaseModel):
     officer_name: str
     status: str
     location: Optional[str] = None
+    handover_reference: Optional[str] = None
     timestamp: datetime
 
     class Config:
@@ -317,10 +331,35 @@ class LoanRepayRequest(BaseModel):
 
 
 class UserCreate(BaseModel):
+    initial_password: Optional[str] = Field(default=None, min_length=12, max_length=128)
     identifier: str
     full_name: str
     role: str  # field_officer, staff, manager, admin, super_admin
     branch_id: str = "b1a2c3d4-0001-0001-0001-000000000001"
+
+
+class RecoveryRedemption(BaseModel):
+    code: str = Field(min_length=24, max_length=128)
+    password: str = Field(min_length=12, max_length=128)
+
+
+class StaffCredentialSetup(BaseModel):
+    password: str = Field(min_length=12, max_length=128)
+
+
+class ReceiptCorrectionDecision(BaseModel):
+    approve: bool
+    reason: str = Field(min_length=1, max_length=500)
+
+
+class ReceiptCorrectionRequest(BaseModel):
+    reason: str = Field(min_length=1, max_length=500)
+
+
+class HandoverDifferenceRequest(BaseModel):
+    receipt_ids: list[str] = Field(min_length=1, max_length=500)
+    cash_received: float = Field(ge=0, allow_inf_nan=False)
+    notes: str = Field(min_length=1, max_length=500)
 
 
 class BatchReconcileRequest(BaseModel):
@@ -407,7 +446,14 @@ class FinancialProductUpdate(BaseModel):
     group_leader_approval: Optional[bool] = None
 
 
+class ScheduledLoanRate(BaseModel):
+    rate: float = Field(ge=0, allow_inf_nan=False)
+    effective_on: date
+
+
 class FinancialProductOut(FinancialProductBase):
+    scheduled_interest_rate: Optional[float] = None
+    pricing_effective_on: Optional[date] = None
     id: str
     branch_id: Optional[str] = None
     created_by: Optional[str] = None

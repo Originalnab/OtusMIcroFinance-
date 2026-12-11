@@ -1,9 +1,15 @@
-import React from 'react'
+import { PageHero } from '../../components/common/PageHero'
+import React, { useState } from 'react'
+import { redeemRecovery } from '../../services/api'
+import { formControl, primaryAction } from '../../components/common/Workspace'
 import { Link } from 'react-router-dom'
 import { BrandLogo } from '../../components/common/BrandLogo'
 import { ShieldAlert, PhoneCall, Building2, ArrowLeft } from 'lucide-react'
 
 export const RecoveryPage: React.FC = () => {
+  const [busy, setBusy] = useState(false)
+  const [error, setError] = useState('')
+  const [done, setDone] = useState(false)
   return (
     <div className="min-h-screen bg-[#F8FAF9] flex flex-col justify-center py-8 px-4 sm:px-6">
       <div className="max-w-xl w-full mx-auto bg-white rounded-2xl shadow-sm border border-[#DDE7DF] p-6 sm:p-8 space-y-6">
@@ -17,34 +23,52 @@ export const RecoveryPage: React.FC = () => {
           </Link>
         </div>
 
+        <PageHero image="07-customer-service" title="Account recovery" caption="Get help signing back in to your account." />
+
         <div className="space-y-3">
           <div className="inline-flex items-center gap-2 px-3 py-1 bg-[#FEF3C7] border border-[#FDE68A] text-[#8A5100] rounded-full text-xs font-bold">
-            <ShieldAlert className="w-4 h-4" /> Phase 1 Security Policy
+            <ShieldAlert className="w-4 h-4" /> Account support
           </div>
-          <h2 className="text-xl sm:text-2xl font-bold text-[#14251B]">
-            Account Recovery & Access Assistance
-          </h2>
           <p className="text-xs sm:text-sm text-[#526458] leading-relaxed">
-            To protect your financial balances against SIM-swap attacks and unauthorized takeover, OTUS Micro Finance does not send one-time recovery codes via SMS in Phase 1.
+            Contact the branch if you forgot your password, changed your phone number, or your access was disabled. Staff will check your identity before helping you regain access.
           </p>
         </div>
 
+        {done ? <p role="status">Password saved. You can now sign in with your new password.</p> :
+          <form className="space-y-3 rounded-lg border p-4" onSubmit={async (event) => {
+            event.preventDefault()
+            const data = new FormData(event.currentTarget)
+            setBusy(true)
+            setError('')
+            try {
+              await redeemRecovery(String(data.get('code') ?? '').trim(), String(data.get('password') ?? ''))
+              setDone(true)
+            } catch (failure) { setError((failure as Error).message) }
+            finally { setBusy(false) }
+          }}>
+            <h2 className="font-semibold">Use a code from the branch</h2>
+            <label className="block">Recovery code<input className={formControl} name="code" autoComplete="one-time-code" required disabled={busy} /></label>
+            <label className="block">New password<input className={formControl} name="password" type="password" minLength={12} maxLength={128}
+              autoComplete="new-password" required disabled={busy} /></label>
+            {error && <p role="alert" className="text-red-700">{error}</p>}
+            <button className={primaryAction} disabled={busy}>{busy ? 'Saving...' : 'Set new password'}</button>
+          </form>}
         <div className="space-y-4 pt-2">
           <div className="p-4 rounded-xl bg-[#F0FAF3] border border-[#B7EBC6] space-y-2">
             <div className="flex items-center gap-2 text-sm font-bold text-[#075B38]">
-              <Building2 className="w-4 h-4" /> Option 1: In-Person Branch Assistance
+              <Building2 className="w-4 h-4" /> Visit your branch
             </div>
             <p className="text-xs text-[#14251B] leading-relaxed">
-              Visit our Accra Central Branch (Opposite Kejetia Line, Makola Market) with your physical Ghana Card. Our operations officer will verify your biometric identity and reset your credentials under maker-checker supervision.
+              Bring your Ghana Card. Staff will check your identity and explain how to regain access.
             </p>
           </div>
 
           <div className="p-4 rounded-xl bg-[#F8FAF9] border border-[#DDE7DF] space-y-2">
             <div className="flex items-center gap-2 text-sm font-bold text-[#14251B]">
-              <PhoneCall className="w-4 h-4 text-[#075B38]" /> Option 2: Contact Your Assigned Field Officer
+              <PhoneCall className="w-4 h-4 text-[#075B38]" /> Contact your assigned field officer
             </div>
             <p className="text-xs text-[#526458] leading-relaxed">
-              If you are an active market Susu contributor, contact your verified field officer during their morning collection round. They will submit an identity verification request directly to the branch manager.
+              If you have an assigned field officer, ask them how to reach the branch team for account support.
             </p>
             <p className="text-xs font-semibold text-[#075B38]">
               Branch Hotline: +233 (0) 30 299 8811 (8:00 AM – 5:00 PM GMT)

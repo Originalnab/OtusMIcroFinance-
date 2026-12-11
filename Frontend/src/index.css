@@ -1,6 +1,13 @@
 @import "tailwindcss";
+@import "@fontsource-variable/ibm-plex-sans/wght.css";
+@import "@fontsource/ibm-plex-mono/latin-400.css";
+@import "@fontsource/ibm-plex-mono/latin-600.css";
 
 @theme {
+  --font-sans: "IBM Plex Sans Variable", "Segoe UI", system-ui, sans-serif;
+  --font-mono: "IBM Plex Mono", Consolas, ui-monospace, monospace;
+
+
   --color-otus-50: #F0FAF3;
   --color-otus-100: #DCF5E2;
   --color-otus-200: #B7EBC6;
@@ -53,11 +60,10 @@
 body {
   background-color: var(--bg-canvas);
   color: var(--text-primary);
-  font-family: -apple-system, BlinkMacSystemFont, "Inter", "Segoe UI", Roboto, Helvetica, Arial, sans-serif;
+  font-family: var(--font-sans);
   margin: 0;
   padding: 0;
   -webkit-font-smoothing: antialiased;
-  letter-spacing: -0.011em;
 }
 
 .tabular-nums {
@@ -83,4 +89,21 @@ body {
 }
 ::-webkit-scrollbar-thumb:hover {
   background: #A9E84D;
+}
+
+@media print {
+  body:has(dialog[open] .receipt-print) * { visibility: hidden; }
+  body:has(dialog[open] .receipt-print) dialog[open]:has(.receipt-print) {
+    position: absolute;
+    inset: 0;
+    width: 100%;
+    max-width: none;
+    max-height: none;
+    overflow: visible;
+    border: 0;
+    box-shadow: none;
+  }
+  dialog[open]:has(.receipt-print)::backdrop { display: none; }
+  dialog[open] .receipt-print,
+  dialog[open] .receipt-print * { visibility: visible; }
 }

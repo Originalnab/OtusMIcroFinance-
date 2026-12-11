@@ -10,7 +10,14 @@ from app.api.v1.endpoints import api_router
 Base.metadata.create_all(bind=engine)
 with engine.begin() as connection:
     for table, column, column_type in (
+        ("users", "password_hash", "VARCHAR"),
+        ("users", "session_version", "INTEGER NOT NULL DEFAULT 0"),
+        ("users", "recovery_digest", "VARCHAR"),
+        ("users", "recovery_expires_at", "TIMESTAMP"),
+        ("collections", "handover_reference", "VARCHAR"),
         ("financial_products", "repayment_options", "JSON"),
+        ("financial_products", "scheduled_interest_rate", "FLOAT"),
+        ("financial_products", "pricing_effective_on", "DATE"),
         ("financial_products", "fixed_interest_amount", "FLOAT"),
         ("loan_applications", "pricing_terms", "JSON"),
         ("loan_applications", "offer", "JSON"),

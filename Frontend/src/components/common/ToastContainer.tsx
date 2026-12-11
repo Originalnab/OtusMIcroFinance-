@@ -1,4 +1,5 @@
-import React from 'react'
+import React, { useEffect, useState } from 'react'
+import { createPortal } from 'react-dom'
 import { useToast, useToastState, Toast } from '../../context/ToastContext'
 import { CheckCircle2, AlertCircle, Info, AlertTriangle, X } from 'lucide-react'
 
@@ -41,9 +42,18 @@ export const ToastContainer: React.FC = () => {
   const toasts = useToastState()
   const { dismiss } = useToast()
 
+  const [host, setHost] = useState<HTMLElement | null>(null)
+  useEffect(() => {
+    const update = () => setHost(Array.from(document.querySelectorAll<HTMLDialogElement>('dialog:modal')).at(-1) ?? null)
+    const observer = new MutationObserver(update)
+    observer.observe(document.body, { childList: true, subtree: true, attributes: true, attributeFilter: ['open'] })
+    update()
+    return () => observer.disconnect()
+  }, [])
+
   if (toasts.length === 0) return null
 
-  return (
+  return createPortal(
     <div
       aria-live="polite"
       className="fixed top-4 right-4 z-[9999] flex flex-col gap-2.5 max-w-sm w-full pointer-events-none px-3 sm:px-0"
@@ -85,6 +95,7 @@ export const ToastContainer: React.FC = () => {
           </div>
         )
       })}
-    </div>
+    </div>,
+    host ?? document.body,
   )
 }

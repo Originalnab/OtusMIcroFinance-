@@ -1,4 +1,7 @@
+import { WorkspaceHeader, WorkspaceDialog, primaryAction, tableSurface } from '../../components/common/Workspace'
+import { useToast } from '../../context/ToastContext'
 import { StatusBadge } from '../../components/common/StatusBadge'
+import { createPortal } from 'react-dom'
 import { Fragment, useEffect, useRef, useState } from 'react'
 import { Link, useLocation, useSearchParams } from 'react-router-dom'
 import {
@@ -18,7 +21,7 @@ interface Draft {
 }
 
 const stages = {
-  under_review: 'Under review',
+  under_review: 'Waiting for manager review',
   offer_ready: 'Awaiting acceptance',
   offer_accepted: 'Ready to disburse',
   disbursed: 'Disbursed',
@@ -82,6 +85,7 @@ function applicationProductKey(item: LoanApplicationData) {
 }
 
 export function LoanAssignments() {
+  const toast = useToast()
   const [params] = useSearchParams()
   const base = useLocation().pathname.startsWith('/admin') ? '/admin' : '/manager'
   const [customers, setCustomers] = useState<AssignmentCustomer[]>([])
@@ -95,6 +99,7 @@ export function LoanAssignments() {
   const [groupId, setGroupId] = useState('')
   const [borrowerTab, setBorrowerTab] = useState<'customers' | 'groups'>('customers')
   const [groupError, setGroupError] = useState('')
+  const groupTrigger = useRef<string | null>(null)
   const [groupDraft, setGroupDraft] = useState<CustomerGroup>()
   const [sharedAmount, setSharedAmount] = useState('')
   const [groupTotal, setGroupTotal] = useState('')
@@ -243,7 +248,11 @@ export function LoanAssignments() {
       const response = await submitLoanAssignments(batchId, eligible, splitGroupId ? splitTotal : undefined)
       const sent = new Set(response.rows.filter((row) => row.application_id).map((row) => row.customer_id))
       const problems = response.rows.filter((row) => row.error)
-      if (sent.size) setFeedback(`${sent.size} submitted for review.`)
+      if (sent.size) {
+        const message = `${sent.size} submitted for review.`
+        setFeedback(message)
+        toast.success('Loan assignments submitted', message)
+      }
       if (problems.length) setWizardError(problems.map((row) =>
         `${customers.find((item) => item.id === row.customer_id)?.name ?? 'Borrower'}: ${row.error}`).join(' | '))
       setDrafts((rows) => rows.filter((row) => !sent.has(row.customerId)))
@@ -276,6 +285,7 @@ export function LoanAssignments() {
     try {
       const { id, ...data } = groupDraft
       const saved = await saveCustomerGroup(data, id || undefined)
+      toast.success(id ? 'Group updated' : 'Group created', saved.name)
       setGroups((items) => [...items.filter((item) => item.id !== saved.id), saved].sort((a, b) => a.name.localeCompare(b.name)))
       setGroupId(saved.id)
       setBorrowerTab('groups')
@@ -309,30 +319,27 @@ export function LoanAssignments() {
   const button = 'rounded-lg border border-[#DDE7DF] px-3 py-2 text-sm font-semibold disabled:opacity-50'
 
   return <main className="space-y-5">
-    <header className="flex flex-wrap items-end justify-between gap-3">
-      <div>
-        <Link to={`${base}/products`} className="text-sm font-semibold text-[#075B38]">Back to products</Link>
-        <h1 className="text-2xl font-bold">Loan product assignments</h1>
-        <p className="text-sm text-[#526458]">Track submitted assignments and create new borrower quotes.</p>
-      </div>
+    <Link to={`${base}/products`} className="text-sm font-semibold text-[#075B38]">Back to products</Link>
+    <WorkspaceHeader title="Loan product assignments" caption="Create a quote or check the status of submitted assignments.">
       <button id="open-assignment-wizard" type="button" onClick={() => setWizardOpen(true)}
-        className="rounded-lg bg-[#075B38] px-4 py-2 text-sm font-bold text-white">
+        className={primaryAction}>
         {drafts.length ? 'Continue assignment' : 'Assign loan product'}
       </button>
-    </header>
+    </WorkspaceHeader>
     {error && <p role="alert" className="rounded-lg bg-red-50 p-3 text-sm text-red-800">{error}</p>}
     {feedback && <p role="status" className="rounded-lg bg-green-50 p-3 text-sm">{feedback}</p>}
 
-    {wizardOpen && <AssignmentWizard step={step} busy={busy} onClose={() => setWizardOpen(false)}
+    {wizardOpen && !groupDraft && <AssignmentWizard step={step} busy={busy} returnFocusId={groupTrigger.current} onClose={() => { groupTrigger.current = null; setWizardOpen(false) }}
       footer={<>
         <div className="text-sm font-semibold" aria-live="polite">
+          {step === 1 && (drafts.length + ' borrowers selected')}
           {step === 2 && `${eligible.length} of ${drafts.length} borrowers ready`}
           {step === 2 && splitGroupId && !splitReady && ' | Complete the group split'}
         </div>
         <div className="flex flex-wrap items-center justify-end gap-2">
-          {step > 0 && <button type="button" className={button} disabled={busy} onClick={() => setStep(step - 1)}>Back</button>}
+          {step > 0 && <button type="button" className={button} disabled={busy} onClick={() => { groupTrigger.current = null; setStep(step - 1) }}>Back</button>}
           {step < 2 ? <button type="button" disabled={step === 0 ? !product : !drafts.length}
-            onClick={() => setStep(step + 1)} className="rounded-lg bg-[#075B38] px-4 py-2 text-sm font-bold text-white disabled:opacity-50">Next</button>
+            onClick={() => { groupTrigger.current = null; setStep(step + 1) }} className="rounded-lg bg-[#075B38] px-4 py-2 text-sm font-bold text-white disabled:opacity-50">Next</button>
           : <button type="button" disabled={!eligible.length || !splitReady || busy} onClick={submit}
             className="rounded-lg bg-[#075B38] px-4 py-2 text-sm font-bold text-white disabled:opacity-50">
             {busy ? 'Submitting...' : 'Submit for review'}
@@ -387,7 +394,7 @@ export function LoanAssignments() {
                     if (event.target.checked) appendCustomers([person.id])
                     else setDrafts((items) => items.filter((item) => item.customerId !== person.id))
                   }} />
-                <span className="text-sm font-medium">{person.name}<span className="block text-xs font-normal text-[#526458]">{person.account_number}</span></span>
+                <span className="text-sm font-medium">{person.name}<span className="block font-mono text-xs font-normal text-[#526458]">{person.account_number}</span></span>
               </label>
             ))}
             {!visibleCustomers.length && <p className="p-2 text-sm text-[#526458]">No matching borrowers.</p>}
@@ -409,9 +416,10 @@ export function LoanAssignments() {
                 setCustomerSearch('')
                 setBorrowerTab('customers')
               }}>Add members</button>
-              <button type="button" className={button} onClick={() => { setGroupError(''); setGroupDraft(selectedGroup) }}>Edit group</button>
+              <button type="button" id="edit-assignment-group" className={button} onClick={() => { groupTrigger.current = "edit-assignment-group"; setGroupError(''); setGroupDraft(selectedGroup) }}>Edit group</button>
             </>}
-            <button type="button" className={button} onClick={() => {
+            <button id="new-assignment-group" type="button" className={button} onClick={() => {
+              groupTrigger.current = "new-assignment-group"
               setGroupError('')
               setGroupDraft({ id: '', name: '', member_ids: [], leader_id: null })
             }}>New group</button>
@@ -421,7 +429,7 @@ export function LoanAssignments() {
             <ul className="grid max-h-48 gap-1 overflow-y-auto rounded-lg border border-[#DDE7DF] bg-white p-2 sm:grid-cols-2">
               {customers.filter((person) => selectedGroup.member_ids.includes(person.id)).map((person) => (
                 <li key={person.id} className="flex flex-wrap items-center justify-between gap-2 rounded-lg px-2 py-1.5 text-sm">
-                  <span className="font-medium">{person.name}<span className="block text-xs font-normal text-[#526458]">{person.account_number}</span></span>
+                  <span className="font-medium">{person.name}<span className="block font-mono text-xs font-normal text-[#526458]">{person.account_number}</span></span>
                   <span className="flex flex-wrap gap-1">
                     {selectedGroup.leader_id === person.id && <span className={detailBadge}>Group leader</span>}
                     {selectedCustomers.has(person.id) && <span className={detailBadge}>Selected</span>}
@@ -433,8 +441,7 @@ export function LoanAssignments() {
         </div>}
       </section>
 
-      {groupDraft && <GroupDialog group={groupDraft} customers={customers} busy={groupBusy} error={groupError}
-        onChange={setGroupDraft} onClose={() => setGroupDraft(undefined)} onSave={submitGroup} />}
+
 
       <section hidden={step !== 2} aria-labelledby="assignment-terms-title" className="space-y-3">
       <h2 id="assignment-terms-title" className="font-bold">3. Review loan terms</h2>
@@ -541,6 +548,8 @@ export function LoanAssignments() {
       )}
       </section>
     </AssignmentWizard>}
+      {groupDraft && <GroupDialog group={groupDraft} customers={customers} busy={groupBusy} error={groupError}
+        onChange={setGroupDraft} onClose={() => setGroupDraft(undefined)} onSave={submitGroup} />}
 
     <section className="space-y-3 rounded-xl border bg-white p-4">
       <div className="flex flex-wrap items-end justify-between gap-2">
@@ -580,7 +589,7 @@ export function LoanAssignments() {
         })}
       </div>
       {loadingAssignments ? <p role="status" className="text-sm text-[#526458]">Loading assignments...</p> : submittedRows.length ? (
-        <div className="overflow-x-auto">
+        <div className={tableSurface}>
           <table className="w-full text-left text-sm">
             <thead className="bg-[#F8FAF9] text-[#526458]"><tr>
               <th scope="col" className="p-2">Reference</th><th scope="col" className="p-2">Borrower</th>
@@ -603,8 +612,9 @@ export function LoanAssignments() {
   </main>
 }
 
-function AssignmentWizard({ step, busy, onClose, children, footer }: {
+function AssignmentWizard({ step, busy, returnFocusId, onClose, children, footer }: {
   step: number
+  returnFocusId: string | null
   busy: boolean
   onClose: () => void
   children: React.ReactNode
@@ -625,8 +635,10 @@ function AssignmentWizard({ step, busy, onClose, children, footer }: {
   }, [])
   useEffect(() => {
     panelRef.current?.scrollTo(0, 0)
-    stepRef.current?.focus()
-  }, [step])
+    const target = step === 1 && returnFocusId ? document.getElementById(returnFocusId) : null
+    if (target) target.focus()
+    else stepRef.current?.focus()
+  }, [step, returnFocusId])
 
   return <dialog ref={dialogRef} aria-labelledby="assignment-wizard-title"
     onCancel={(event) => { event.preventDefault(); if (!busy) onClose() }}
@@ -661,25 +673,27 @@ function AssignmentTableRows({ item, open, groupName, onToggle, terms }: {
   onToggle: () => void
   terms?: LoanQuote | null
 }) {
-  const detailsId = `assignment-${item.id}`
   return <Fragment>
     <tr>
-      <td className="p-2 font-semibold">{item.application_number}</td>
+      <td className="p-2 font-mono text-xs font-semibold">{item.application_number}</td>
       <td className="p-2">{item.customer_name}{groupName && <span className="block text-xs text-[#526458]">{groupName}</span>}</td>
       <td className="p-2">{item.product_name}</td>
-      <td className="p-2 text-right">{formatCurrency(item.amount_requested)}</td>
+      <td className="whitespace-nowrap p-2 text-right tabular-nums">{formatCurrency(item.amount_requested)}</td>
       <td className="whitespace-nowrap p-2">{formatDate(item.submitted_at)}</td>
       <td className="p-2"><StatusBadge
         status={item.status === 'offer_ready' ? 'pending' : item.status === 'offer_accepted' ? 'info' : item.status === 'disbursed' ? 'posted' : item.status}
         label={stages[item.status as keyof typeof stages]} /></td>
       <td className="p-2">
-        <button type="button" aria-expanded={open} aria-controls={open ? detailsId : undefined}
+        <button type="button" aria-haspopup="dialog"
           className="whitespace-nowrap font-semibold text-[#075B38] underline" onClick={onToggle}>
-          {open ? 'Hide details' : 'View details'}
+          View details
         </button>
       </td>
     </tr>
-    {open && <tr id={detailsId} className="bg-[#F8FAF9]"><td colSpan={7} className="p-4">
+    {open && createPortal(<WorkspaceDialog title={item.application_number} onClose={onToggle}>
+      <div className="space-y-3 p-5 text-sm">
+      <p className="font-semibold">{item.customer_name} / {item.product_name}</p>
+      <p>Loan amount {formatCurrency(item.amount_requested)}</p>
       <dl className="grid gap-3 sm:grid-cols-2 lg:grid-cols-4">
         <div><dt className="text-[#526458]">Purpose</dt><dd>{item.purpose}</dd></div>
         {!!item.assignment_group_total_pesewas && <>
@@ -704,7 +718,8 @@ function AssignmentTableRows({ item, open, groupName, onToggle, terms }: {
           </ol>
         </details>
       ) : null}
-    </td></tr>}
+      </div>
+    </WorkspaceDialog>, document.body)}
   </Fragment>
 }
 
@@ -717,36 +732,15 @@ function GroupDialog({ group, customers, busy, error, onChange, onClose, onSave 
   onClose: () => void
   onSave: () => void
 }) {
-  const dialogRef = useRef<HTMLDialogElement>(null)
-  const nameRef = useRef<HTMLInputElement>(null)
   const [search, setSearch] = useState('')
-  useEffect(() => {
-    const dialog = dialogRef.current
-    const trigger = document.activeElement
-    dialog?.showModal()
-    nameRef.current?.focus()
-    return () => {
-      dialog?.close()
-      if (trigger instanceof HTMLElement && trigger.isConnected) trigger.focus()
-      else document.getElementById('assignment-borrowers-title')?.focus()
-    }
-  }, [])
-
   const visible = customers.filter((person) => `${person.name} ${person.account_number}`.toLowerCase().includes(search.trim().toLowerCase()))
   const control = 'mt-1 block w-full rounded-lg border border-[#DDE7DF] bg-white p-2 text-sm'
-  return <dialog ref={dialogRef} aria-labelledby="assignment-group-title"
-    onCancel={(event) => { event.preventDefault(); if (!busy) onClose() }}
-    className="m-auto max-h-[90dvh] w-[calc(100%_-_2rem)] max-w-lg overflow-y-auto rounded-2xl border border-[#DDE7DF] bg-white p-0 shadow-xl backdrop:bg-black/40">
+  return <WorkspaceDialog title={group.id ? 'Edit group' : 'New group'} busy={busy} confirmDiscard onClose={onClose}>
     <form onSubmit={(event) => { event.preventDefault(); onSave() }} className="space-y-4 p-5 sm:p-6">
-      <div className="flex items-center justify-between gap-3">
-        <h2 id="assignment-group-title" className="text-lg font-bold">{group.id ? 'Edit group' : 'New group'}</h2>
-        <button type="button" aria-label="Close group editor" disabled={busy} onClick={onClose}
-          className="rounded-lg border border-[#DDE7DF] px-2 py-1 text-sm">Close</button>
-      </div>
       {error && <p role="alert" className="rounded-lg bg-red-50 p-2 text-sm text-red-800">{error}</p>}
       <fieldset disabled={busy} className="space-y-3">
         <label className="block text-sm font-semibold">Group name
-          <input ref={nameRef} className={control} required maxLength={120} value={group.name}
+          <input autoFocus className={control} required maxLength={120} value={group.name}
             onChange={(event) => onChange({ ...group, name: event.target.value })} />
         </label>
         <fieldset className="space-y-2">
@@ -779,5 +773,5 @@ function GroupDialog({ group, customers, busy, error, onChange, onClose, onSave 
           className="rounded-lg bg-[#075B38] px-4 py-2 text-sm font-bold text-white disabled:opacity-50">{busy ? 'Saving...' : 'Save group'}</button>
       </div>
     </form>
-  </dialog>
+  </WorkspaceDialog>
 }

@@ -5,6 +5,7 @@ export { API_BASE }
 // ── Types ────────────────────────────────────────────────────────────────────
 
 export interface CustomerData {
+  sign_in_linked?: boolean
   id: string
   account_number: string
   full_name: string
@@ -91,6 +92,7 @@ export interface LoanApplicationData {
 }
 
 export interface UserData {
+  credentials_configured?: boolean
   id: string
   identifier: string
   full_name: string
@@ -122,6 +124,8 @@ export interface RepaymentOption {
 }
 
 export interface FinancialProductData {
+  scheduled_interest_rate?: number | null
+  pricing_effective_on?: string | null
   id: string
   code: string
   name: string
@@ -187,6 +191,8 @@ export interface FinancialProductCreatePayload {
 
 
 export interface AuditEventData {
+  target_entity: string
+  target_id: string
   id: string
   timestamp: string
   actor_name: string
@@ -363,6 +369,20 @@ export async function fetchLoanQuote(productId: string, amount: number, months: 
   return res.json()
 }
 
+export async function previewLoanProduct(productId: string, amount: number, months: number, signal?: AbortSignal): Promise<LoanQuote> {
+  const res = await authFetch(API_BASE + '/products/loan-preview', {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ product_id: productId, amount, term_months: months }),
+    signal,
+  })
+  if (!res.ok) {
+    const error = await res.json().catch(() => ({}))
+    throw new Error(typeof error.detail === 'string' ? error.detail : 'Could not preview this product')
+  }
+  return res.json()
+}
+
 export async function createLoanApplication(payload: {
   customer_id: string
   customer_name?: string
@@ -488,6 +508,7 @@ export async function repayLoan(
 // ── Manager Batch Reconciliation ─────────────────────────────────────────────
 
 export interface CashReceipt {
+  handover_reference?: string | null
   id: string
   reference: string
   customer_id: string
@@ -528,6 +549,69 @@ export async function reconcileManagerBatch(payload: {
   return res.json()
 }
 
+export async function recordHandoverDifference(receiptIds: string[], received: number, notes: string): Promise<AuditEventData> {
+  const res = await authFetch(API_BASE + '/manager/handover-differences', {
+    method: 'POST', headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ receipt_ids: receiptIds, cash_received: received, notes }),
+  })
+  if (!res.ok) {
+    const error = await res.json().catch(() => ({}))
+    throw new Error(typeof error.detail === 'string' ? error.detail : 'Could not record the difference')
+  }
+  return res.json()
+}
+
+export async function fetchProductHistory(productId: string): Promise<AuditEventData[]> {
+  const res = await authFetch(API_BASE + '/products/' + encodeURIComponent(productId) + '/history')
+  if (!res.ok) throw new Error('Could not load product history')
+  return res.json()
+}
+
+export async function setupCustomerCredentials(customerId: string, password: string): Promise<CustomerData> {
+  const res = await authFetch(API_BASE + '/customers/' + encodeURIComponent(customerId) + '/credential-setup', {
+    method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ password }),
+  })
+  if (!res.ok) {
+    const failure = await res.json().catch(() => ({}))
+    throw new Error(typeof failure.detail === 'string' ? failure.detail : 'Could not set up customer sign-in')
+  }
+  return res.json()
+}
+
+export async function setupStaffCredentials(userId: string, password: string): Promise<UserData> {
+  const res = await authFetch(API_BASE + '/users/' + encodeURIComponent(userId) + '/credential-setup', {
+    method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ password }),
+  })
+  if (!res.ok) {
+    const failure = await res.json().catch(() => ({}))
+    throw new Error(typeof failure.detail === 'string' ? failure.detail : 'Could not set up sign-in')
+  }
+  return res.json()
+}
+
+export async function fetchHandoverDifferences(): Promise<AuditEventData[]> {
+  const res = await authFetch(API_BASE + '/manager/handover-differences')
+  if (!res.ok) throw new Error('Could not load cash differences')
+  return res.json()
+}
+
+export async function fetchReceiptCorrections(): Promise<AuditEventData[]> {
+  const res = await authFetch(API_BASE + '/manager/receipt-corrections')
+  if (!res.ok) throw new Error('Could not load correction requests')
+  return res.json()
+}
+
+export async function requestReceiptCorrection(receiptId: string, reason: string): Promise<AuditEventData> {
+  const res = await authFetch(API_BASE + '/collections/' + encodeURIComponent(receiptId) + '/correction-request', {
+    method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ reason }),
+  })
+  if (!res.ok) {
+    const failure = await res.json().catch(() => ({}))
+    throw new Error(typeof failure.detail === 'string' ? failure.detail : 'Could not request a correction')
+  }
+  return res.json()
+}
+
 export async function fetchUsers(role?: string): Promise<UserData[]> {
   const url = role ? `${API_BASE}/users?role=${encodeURIComponent(role)}` : `${API_BASE}/users`
   const res = await authFetch(url)
@@ -536,6 +620,7 @@ export async function fetchUsers(role?: string): Promise<UserData[]> {
 }
 
 export async function createUser(payload: {
+  initial_password?: string
   identifier?: string
   username?: string
   email?: string
@@ -555,6 +640,7 @@ export async function createUser(payload: {
       identifier,
       full_name: payload.full_name,
       role: payload.role,
+      initial_password: payload.initial_password,
       branch_id: payload.branch_id || 'b1a2c3d4-0001-0001-0001-000000000001',
     }),
   })
@@ -576,6 +662,8 @@ export async function toggleUserActive(userId: string): Promise<{ status: string
 // ── Governance & Audit ───────────────────────────────────────────────────────
 
 export async function fetchGovernanceStats(): Promise<{
+  as_of?: string
+  branches?: { id: string; name: string; customers: number; open_loans: number; receipts: number }[]
   active_clients: number
   active_loans: number
   total_collections: number
@@ -584,6 +672,12 @@ export async function fetchGovernanceStats(): Promise<{
 }> {
   const res = await authFetch(`${API_BASE}/governance/stats`)
   if (!res.ok) throw new Error('Failed to fetch governance stats')
+  return res.json()
+}
+
+export async function fetchPermissions(): Promise<{ action: string; roles: string[] }[]> {
+  const res = await authFetch(API_BASE + '/governance/permissions')
+  if (!res.ok) throw new Error('Could not load role permissions')
   return res.json()
 }
 
@@ -663,6 +757,8 @@ export async function deleteProduct(id: string): Promise<{ status: string; messa
 
 
 export interface LoanCollectionsReport {
+  upcoming: number
+  through: string
   as_of: string
   due_today: number
   overdue: number
@@ -732,3 +828,39 @@ export const submitLoanAssignments = (batch_id: string, applications: {
   product_id: string; amount_requested: number; term_months: number
   purpose: string; monthly_income_estimate: number; expected_quote: LoanQuote; group_id?: string
 }[], group_total_pesewas?: number) => assignmentRequest<{ rows: { customer_id: string; application_id?: string; error?: string }[] }>('', 'POST', { batch_id, applications, group_total_pesewas })
+
+export async function issueCustomerRecovery(customerId: string): Promise<{ code: string; expires_in_minutes: number }> {
+  const res = await authFetch(API_BASE + '/auth/recovery/customers/' + encodeURIComponent(customerId), { method: 'POST' })
+  if (!res.ok) throw new Error('Could not issue a code for this customer. Check that sign-in is active and identity is verified.')
+  return res.json()
+}
+
+export async function redeemRecovery(code: string, password: string): Promise<void> {
+  const res = await fetch(API_BASE + '/auth/recovery/redeem', {
+    method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ code, password }),
+  })
+  if (!res.ok) throw new Error('The recovery code is invalid or expired. Ask the branch for a new code.')
+}
+
+export async function decideReceiptCorrection(id: string, approve: boolean, reason: string): Promise<AuditEventData> {
+  const res = await authFetch(API_BASE + '/manager/receipt-corrections/' + encodeURIComponent(id) + '/decision', {
+    method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ approve, reason }),
+  })
+  if (!res.ok) {
+    const failure = await res.json().catch(() => ({}))
+    throw new Error(typeof failure.detail === 'string' ? failure.detail : 'Could not record the decision')
+  }
+  return res.json()
+}
+
+export async function scheduleLoanRate(id: string, rate: number, effectiveOn: string): Promise<FinancialProductData> {
+  const res = await authFetch(API_BASE + '/products/' + encodeURIComponent(id) + '/scheduled-rate', {
+    method: 'PUT', headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ rate, effective_on: effectiveOn }),
+  })
+  if (!res.ok) {
+    const failure = await res.json().catch(() => ({}))
+    throw new Error(typeof failure.detail === 'string' ? failure.detail : 'Could not schedule the base rate')
+  }
+  return res.json()
+}

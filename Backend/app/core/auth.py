@@ -21,8 +21,18 @@ if DEMO_AUTH and not SIGNING_KEY:
 bearer = HTTPBearer(auto_error=False)
 
 
-def verify_password(identifier, password):
-    record = json.loads(os.getenv("OTUS_PASSWORD_HASHES", "{}")).get(identifier, "")
+def password_record(identifier):
+    return json.loads(os.getenv("OTUS_PASSWORD_HASHES", "{}")).get(identifier, "")
+
+
+def hash_password(password):
+    salt = secrets.token_bytes(16)
+    digest = hashlib.pbkdf2_hmac("sha256", password.encode(), salt, 600_000)
+    return f"{salt.hex()}:{digest.hex()}"
+
+
+def verify_password(identifier, password, password_hash=None):
+    record = password_hash or password_record(identifier)
     try:
         salt, expected = record.split(":")
         actual = hashlib.pbkdf2_hmac("sha256", password.encode(), bytes.fromhex(salt), 600_000)
@@ -31,10 +41,10 @@ def verify_password(identifier, password):
         return False
 
 
-def issue_session(user_id):
+def issue_session(user_id, version=0):
     if len(SIGNING_KEY) < 32:
         raise HTTPException(503, "Session authentication is not configured")
-    payload = base64.urlsafe_b64encode(json.dumps({"sub": user_id, "exp": int(time.time()) + 8 * 3600}).encode())
+    payload = base64.urlsafe_b64encode(json.dumps({"sub": user_id, "version": version, "exp": int(time.time()) + 8 * 3600}).encode())
     signature = hmac.digest(SIGNING_KEY, payload, "sha256").hex()
     return payload.decode() + "." + signature
 
@@ -54,7 +64,7 @@ def current_user(
         if claims["exp"] <= time.time():
             raise ValueError
         user = db.get(User, claims["sub"])
-        if user and user.is_active:
+        if user and user.is_active and claims.get("version", 0) == user.session_version:
             return user
     except (ValueError, KeyError, TypeError):
         pass
@@ -66,6 +76,7 @@ def require_roles(*roles):
         if user.role not in roles:
             raise HTTPException(403, "Your role cannot perform this action")
         return user
+    check.allowed_roles = roles
     return check
 
 

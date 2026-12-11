@@ -1,3 +1,5 @@
+import { WorkspaceDialog, primaryAction, secondaryAction } from '../../components/common/Workspace'
+import { WorkspaceHeader } from '../../components/common/Workspace'
 import React, { useRef, useState, useEffect } from 'react'
 import { StatusBadge } from '../../components/common/StatusBadge'
 import { useToast } from '../../context/ToastContext'
@@ -36,8 +38,10 @@ export const FieldCustomers: React.FC = () => {
   const [collectMode, setCollectMode] = useState<'susu' | 'repayment'>('susu')
   const [amount, setAmount] = useState('')
   const retry = useRef<{ fingerprint: string; id: string } | undefined>(undefined)
+  const [paymentAccountId, setPaymentAccountId] = useState('')
+  const [reviewCash, setReviewCash] = useState(false)
   const [submitting, setSubmitting] = useState(false)
-  const [success, setSuccess] = useState(false)
+  const [success, setSuccess] = useState('')
 
   const loadCustomers = async () => {
     try {
@@ -67,8 +71,17 @@ export const FieldCustomers: React.FC = () => {
     setActiveCustomer(c)
     setCollectMode(mode)
     setAmount('')
-    setSuccess(false)
+    setSuccess('')
+    setPaymentAccountId('')
   }
+
+  const paymentCustomer = activeCustomer
+  const savingsPayment = collectMode === 'susu'
+  const paymentOptions = savingsPayment ? paymentCustomer?.savings_accounts : paymentCustomer?.active_loans
+  const defaultAccountId = savingsPayment ? paymentCustomer?.susu_account_id : paymentCustomer?.loan_id
+  const selectedAccount = paymentOptions?.find((account) => account.id === paymentAccountId) ??
+    (paymentOptions?.length === 1 ? paymentOptions[0] : undefined)
+  const paymentTarget = paymentOptions ? selectedAccount?.id : defaultAccountId
 
   const handleCollectionSubmit = async (e: React.FormEvent) => {
     e.preventDefault()
@@ -78,23 +91,21 @@ export const FieldCustomers: React.FC = () => {
 
     setSubmitting(true)
     try {
-      const fingerprint = `${collectMode}:${activeCustomer.id}:${numAmt}`
+      if (!paymentTarget) throw new Error('Choose the account before confirming the payment.')
+      const fingerprint = `${collectMode}:${activeCustomer.id}:${paymentTarget}:${numAmt}`
       if (retry.current?.fingerprint !== fingerprint) retry.current = { fingerprint, id: crypto.randomUUID() }
       const payload = {
         request_id: retry.current.id, customer_id: activeCustomer.id, customer_name: activeCustomer.full_name,
         amount: numAmt, officer_id: OFFICER_ID, officer_name: OFFICER_NAME, location: activeCustomer.business_location,
       }
       const receipt = collectMode === 'susu'
-        ? await recordFieldCollection({ ...payload, account_id: activeCustomer.susu_account_id || '', collection_type: 'susu' })
-        : await recordFieldRepayment({ ...payload, loan_id: activeCustomer.loan_id || '' })
+        ? await recordFieldCollection({ ...payload, account_id: paymentTarget, collection_type: 'susu' })
+        : await recordFieldRepayment({ ...payload, loan_id: paymentTarget })
       retry.current = undefined
-      setSuccess(true)
+      setSuccess(receipt.reference)
       toast.success('Receipt recorded', `${formatCurrency(receipt.amount)} | ${receipt.reference}`)
       await loadCustomers()
-      setTimeout(() => {
-        setSuccess(false)
-        setActiveCustomer(null)
-      }, 1200)
+
     } catch (err) {
       toast.error('Cash could not be recorded', (err as Error).message)
     } finally {
@@ -104,31 +115,17 @@ export const FieldCustomers: React.FC = () => {
 
   return (
     <div className="space-y-6">
-      {/* Header */}
-      <div className="bg-white rounded-2xl p-6 border border-[#DDE7DF] shadow-xs flex flex-col sm:flex-row sm:items-center justify-between gap-4">
-        <div>
-          <div className="flex items-center gap-2">
-            <h1 className="text-xl sm:text-2xl font-bold text-[#14251B]">
-              My customers
-            </h1>
-            <button
-              onClick={loadCustomers}
-              title="Refresh from Database"
-              className="p-1 rounded-lg text-[#075B38] hover:bg-[#F0FAF3] transition-colors cursor-pointer"
-            >
-              <RefreshCw className={`w-4 h-4 ${loading ? 'animate-spin' : ''}`} />
-            </button>
-          </div>
-          <p className="text-xs text-[#526458] mt-1">
-            Makola Market Zone B Customer Roster &bull; Dynamic SQLite Backend
-          </p>
-        </div>
-
+      <WorkspaceHeader title="My customers" caption="Find the customers on your route and record their payments." />
+      <div className="flex flex-wrap items-center justify-between gap-3 rounded-xl border border-[#DDE7DF] bg-white p-3">
+        <button type="button" onClick={loadCustomers} disabled={loading}
+          className="flex items-center gap-2 rounded-lg px-3 py-2 text-sm font-semibold text-[#075B38] disabled:opacity-50">
+          <RefreshCw className={`w-4 h-4 ${loading ? 'animate-spin' : ''}`} /> Refresh customers
+        </button>
         <div className="relative">
           <Search className="w-4 h-4 absolute left-3 top-2.5 text-[#526458]" />
           <input
             type="text"
-            placeholder="Search name, phone, or card..."
+            placeholder="Search name, phone, or account number"
             value={searchTerm}
             onChange={(e) => setSearchTerm(e.target.value)}
             className="pl-9 pr-3 py-1.5 text-xs border border-[#DDE7DF] rounded-xl bg-[#F8FAF9] focus:outline-none focus:ring-2 focus:ring-[#075B38]"
@@ -183,7 +180,7 @@ export const FieldCustomers: React.FC = () => {
                 </div>
                 <div className="flex items-center gap-2">
                   <MapPin className="w-3.5 h-3.5 text-[#075B38] shrink-0" />
-                  <span className="truncate">{c.business_location || c.gps_address || 'Makola'}</span>
+                  <span className="truncate">{c.business_location || c.gps_address || 'Location unavailable'}</span>
                 </div>
                 <div className="flex items-center gap-2 font-mono text-[11px] text-[#075B38]">
                   <UserCheck className="w-3.5 h-3.5 shrink-0" />
@@ -221,36 +218,35 @@ export const FieldCustomers: React.FC = () => {
 
       {/* Collect Modal */}
       {activeCustomer && (
-        <div className="fixed inset-0 bg-black/40 z-50 flex items-center justify-center p-4">
-          <div className="bg-white rounded-2xl max-w-sm w-full p-6 shadow-xl border border-[#DDE7DF] space-y-4">
-            <div className="flex items-center justify-between border-b pb-3">
-              <h3 className="font-bold text-[#14251B] text-base">
-                {collectMode === 'susu' ? 'Collect Susu Savings' : 'Collect Loan Repayment'}
-              </h3>
-              <button
-                onClick={() => setActiveCustomer(null)}
-                className="text-[#526458] hover:text-[#14251B] cursor-pointer"
-              >
-                <X className="w-5 h-5" />
-              </button>
-            </div>
-
+        <WorkspaceDialog title={collectMode === 'susu' ? 'Record savings collection' : 'Record loan repayment'} busy={submitting} confirmDiscard={!success} onClose={() => { setReviewCash(false); setActiveCustomer(null) }}>
+          <div className="space-y-4 p-5">
             {success ? (
               <div className="py-6 text-center space-y-2 text-[#075B38]">
                 <CheckCircle2 className="w-12 h-12 mx-auto" />
                 <h4 className="font-bold text-base">Payment Recorded</h4>
                 <p className="text-xs text-[#526458]">
-                  Persisted to backend database with UUID voucher.
+                  Receipt reference {success}
                 </p>
               </div>
             ) : (
-              <form onSubmit={handleCollectionSubmit} className="space-y-4">
+              <form onSubmit={(event) => {
+                event.preventDefault()
+                if (reviewCash) void handleCollectionSubmit(event)
+                else if (paymentTarget) setReviewCash(true)
+              }} className="space-y-4">
+              <fieldset hidden={reviewCash} disabled={reviewCash || submitting} className="space-y-4">
                 <div>
                   <span className="text-xs text-[#526458] block">Customer</span>
                   <span className="text-sm font-bold text-[#14251B]">{activeCustomer.full_name}</span>
                   <span className="text-[11px] font-mono text-[#526458] block">{activeCustomer.account_number}</span>
                 </div>
 
+                {paymentOptions && <label className="block text-sm">Payment account
+                  <select required className="block w-full rounded-lg border p-2" value={selectedAccount?.id ?? ''} onChange={(event) => setPaymentAccountId(event.target.value)}>
+                    <option value="">Choose account or loan</option>
+                    {paymentOptions.map((account) => <option key={account.id} value={account.id}>{account.number} / {account.product} / {formatCurrency(account.balance)}</option>)}
+                  </select>
+                </label>}
                 <div>
                   <label className="block text-xs font-semibold text-[#14251B] mb-1">
                     Amount Received (GH₵)
@@ -268,24 +264,26 @@ export const FieldCustomers: React.FC = () => {
 
                 <div className="flex justify-end gap-2 pt-2">
                   <button
-                    type="button"
-                    onClick={() => setActiveCustomer(null)}
-                    className="px-4 py-2 border border-[#DDE7DF] rounded-xl text-xs font-semibold cursor-pointer"
-                  >
-                    Cancel
-                  </button>
-                  <button
                     type="submit"
                     disabled={submitting}
                     className="px-5 py-2 bg-[#075B38] hover:bg-[#05462A] text-white font-bold text-xs rounded-xl cursor-pointer disabled:opacity-50"
                   >
-                    {submitting ? 'Recording...' : 'Confirm'}
+                    Review payment
                   </button>
                 </div>
+              </fieldset>
+                {reviewCash && <section className="space-y-3 text-sm" aria-label="Confirm payment">
+                  <p>Record <strong>{formatCurrency(Number(amount))}</strong> for <strong>{activeCustomer.full_name}</strong> as a {collectMode === 'susu' ? 'savings collection' : 'loan repayment'}?</p>
+                  {selectedAccount && <p>Account {selectedAccount.number} / {selectedAccount.product}</p>}
+                  <div className="flex gap-2">
+                    <button type="button" autoFocus className={secondaryAction} disabled={submitting} onClick={() => setReviewCash(false)}>Edit payment</button>
+                    <button type="submit" className={primaryAction} disabled={submitting}>{submitting ? 'Recording...' : 'Confirm payment'}</button>
+                  </div>
+                </section>}
               </form>
             )}
-          </div>
-        </div>
+                    </div>
+        </WorkspaceDialog>
       )}
     </div>
   )

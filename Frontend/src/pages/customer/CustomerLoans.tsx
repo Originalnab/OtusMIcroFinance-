@@ -1,4 +1,5 @@
-import { Link, useSearchParams } from 'react-router-dom'
+import { WorkspaceHeader, WorkspaceDialog } from '../../components/common/Workspace'
+import { Link, useLocation, useSearchParams } from 'react-router-dom'
 import { getSession } from '../../services/session'
 import React, { useEffect, useState } from 'react'
 import { formatCurrency, formatDate } from '../../services/formatters'
@@ -20,12 +21,17 @@ export const CustomerLoans: React.FC = () => {
   const [selectedLoanId, setSelectedLoanId] = useState<string | null>(null)
   const [customerId, setCustomerId] = useState<string | null>(null)
   const [applications, setApplications] = useState<LoanApplicationData[]>([])
+  const { hash } = useLocation()
+  useEffect(() => {
+    if (hash === '#loan-applications') document.getElementById('loan-applications')?.scrollIntoView()
+  }, [hash, applications.length])
   const [applicationError, setApplicationError] = useState('')
   const [selectedOfferId, setSelectedOfferId] = useState<string | null>(null)
   const [accepting, setAccepting] = useState(false)
   const [acceptedTerms, setAcceptedTerms] = useState(false)
   const offerApplication = applications.find((application) => application.id === selectedOfferId)
   const [statement, setStatement] = useState<LoanStatement | null>(null)
+  const nextPayment = statement?.installments.find((item) => item.remaining > 0)
   const [statementError, setStatementError] = useState('')
   const offer = offerApplication?.offer
   const offerTerms = offerApplication?.pricing_terms
@@ -187,15 +193,7 @@ export const CustomerLoans: React.FC = () => {
 
   return (
     <div className="space-y-5">
-      {/* 1. Page Header */}
-      <div>
-        <h1 className="text-2xl sm:text-[26px] font-extrabold text-[#053524] tracking-tight">
-          My Loans
-        </h1>
-        <p className="text-xs sm:text-sm text-[#526458] mt-1">
-          Check your loan balance, review an offer, or apply for a loan.
-        </p>
-      </div>
+      <WorkspaceHeader title="My loans" caption="Check your loan balance, review an offer, or apply for a loan." />
 
       <div className="flex flex-wrap items-center justify-between gap-3 rounded-xl border bg-white p-4">
         <div><h2 className="font-bold">Outstanding loan balance</h2><p className="text-lg font-bold text-[#075B38]">
@@ -207,7 +205,7 @@ export const CustomerLoans: React.FC = () => {
       </div>
       {loanListError && <p role="alert" className="text-red-700">{loanListError}</p>}
       {loans.length > 0 && <section className="space-y-3 rounded-xl border bg-white p-4">
-        <h2 className="font-bold">My loan balances</h2>
+        <h2 className="font-bold">Active loans and balances</h2>
         {loans.map((loan) => <div key={loan.id} className="flex flex-wrap items-center justify-between gap-2 border-b py-2 text-sm">
           <div><strong>{loan.product_name}</strong><p>{loan.loan_number} | {formatCurrency(loan.outstanding_balance)} outstanding</p></div>
           <button onClick={() => { setSelectedOfferId(null); setSelectedLoanId(loan.id) }} className="font-semibold text-[#075B38] underline">View statement</button>
@@ -217,8 +215,8 @@ export const CustomerLoans: React.FC = () => {
 
       <Link to="/customer/loan-calculator" className="inline-block rounded-xl border px-4 py-2 text-sm font-bold text-[#075B38]">Open Loan Calculator</Link>
 
-      {/* 4. My Loan Applications Pipeline */}
-      <div className="bg-white rounded-2xl border border-[#DDE7DF] shadow-2xs p-5 space-y-3">
+      {/* 4. Applications and offers Pipeline */}
+      <div id="loan-applications" className="bg-white rounded-2xl border border-[#DDE7DF] shadow-2xs p-5 space-y-3">
         <div className="flex items-center justify-between">
           <h2 className="text-sm sm:text-base font-bold text-[#14251B]">
             My Loan Applications ({applications.length})
@@ -258,8 +256,9 @@ export const CustomerLoans: React.FC = () => {
                 {app.offer && (
                   <button onClick={() => {
                     setAcceptedTerms(false)
-                    setSelectedLoanId(null)
-                    setSelectedOfferId(app.id)
+                    const loanId = app.status === 'disbursed' ? app.offer?.loan_id : null
+                    setSelectedLoanId(loanId ?? null)
+                    setSelectedOfferId(loanId ? null : app.id)
                   }} className="mt-1 text-xs font-bold text-[#075B38] underline">
                     {app.status === 'disbursed' ? 'View loan statement' : 'View loan offer'}
                   </button>
@@ -271,13 +270,8 @@ export const CustomerLoans: React.FC = () => {
       </div>
 
       {offer && offerTerms && offerApplication && (
-        <div role="dialog" aria-modal="true" aria-labelledby="loan-offer-title"
-          className="fixed inset-0 z-50 grid place-items-center bg-black/50 p-4">
-          <div className="w-full max-w-xl max-h-[85vh] overflow-auto rounded-2xl bg-white p-5 space-y-4">
-            <div className="flex items-center justify-between">
-              <h2 id="loan-offer-title" className="font-bold text-lg">{offerApplication.status === 'disbursed' ? 'Loan statement' : 'Loan offer'}</h2>
-              <button aria-label="Close loan offer" onClick={() => setSelectedOfferId(null)}><X className="w-5 h-5" /></button>
-            </div>
+        <WorkspaceDialog title="Loan offer" busy={accepting} onClose={() => setSelectedOfferId(null)}>
+          <div className="space-y-4 p-5">
             <dl className="grid grid-cols-2 gap-2 rounded-xl bg-[#F0FAF3] p-3 text-sm">
               <dt>Product</dt><dd>{offerTerms.product_name}</dd>
               <dt>Amount you receive</dt><dd>{formatCurrency(offerTerms.principal)}</dd>
@@ -332,8 +326,8 @@ export const CustomerLoans: React.FC = () => {
                 </button>
               </div>
             )}
-          </div>
-        </div>
+                    </div>
+        </WorkspaceDialog>
       )}
 
       {selectedLoanId && <section className="space-y-3 rounded-xl border bg-white p-4">
@@ -343,6 +337,7 @@ export const CustomerLoans: React.FC = () => {
         {!statement && !statementError && <p>Loading statement...</p>}
         {statement && <>
           <p>{formatCurrency(statement.total_paid)} paid | {formatCurrency(statement.outstanding_balance)} outstanding</p>
+          {nextPayment && <p className="rounded-lg bg-subtle p-3 font-semibold">Next unpaid installment: {formatCurrency(nextPayment.remaining)} due {formatDate(nextPayment.due_date)}</p>}
           {statement.installments.length > 0 && <ul className="divide-y">
             {statement.installments.map((item) => <li className="py-2 text-sm" key={item.due_date}>
               {item.due_date} | {formatCurrency(item.remaining)} remaining
@@ -351,28 +346,15 @@ export const CustomerLoans: React.FC = () => {
           <h3 className="font-semibold">Payment receipts</h3>
           {!statement.payments.length && <p className="text-sm">No receipts on this statement.</p>}
           <ul className="divide-y">{statement.payments.map((payment) => <li key={payment.reference} className="py-2 text-sm">
-            {payment.reference} | {formatCurrency(payment.amount)} | {formatDate(payment.timestamp)}
+            {payment.reference} | {formatCurrency(payment.amount)} | {formatDate(payment.timestamp)}{payment.status === 'reversed' && ' | Reversed'}
           </li>)}</ul>
         </>}
       </section>}
 
       {/* Apply Loan Modal with Real-time Calculator */}
       {isApplyModalOpen && (
-        <div className="fixed inset-0 bg-black/40 z-50 flex items-center justify-center p-4">
-          <div className="bg-white rounded-2xl max-w-lg w-full p-6 shadow-xl border border-[#DDE7DF] space-y-4">
-            <div className="flex items-center justify-between border-b border-[#EFF4F0] pb-3">
-              <div className="flex items-center gap-2">
-                <Calculator className="w-5 h-5 text-[#075B38]" />
-                <h3 className="font-bold text-[#14251B] text-base">Apply for Business Loan</h3>
-              </div>
-              <button
-                onClick={() => setIsApplyModalOpen(false)}
-                className="text-[#526458] hover:text-[#14251B] cursor-pointer"
-              >
-                <X className="w-5 h-5" />
-              </button>
-            </div>
-
+        <WorkspaceDialog title="Apply for a loan" busy={submitting} confirmDiscard={!applySuccess} onClose={() => setIsApplyModalOpen(false)}>
+          <div className="space-y-4 p-5">
             {applySuccess ? (
               <div className="py-8 text-center space-y-3 text-[#075B38]">
                 <CheckCircle2 className="w-12 h-12 mx-auto" />
@@ -418,7 +400,7 @@ export const CustomerLoans: React.FC = () => {
                     {product?.repayment_options?.length ? (
                       <select value={loanTerm} onChange={(event) => setLoanTerm(event.target.value)} className="w-full rounded-xl border p-2">
                         {product.repayment_options.map((option) => <option key={option.term_months} value={option.term_months}>
-                          {option.term_months} months ? {repaymentFrequencyLabel(option.repayment_frequency ?? product.repayment_frequency)}
+                          {option.term_months} months, {repaymentFrequencyLabel(option.repayment_frequency ?? product.repayment_frequency)}
                         </option>)}
                       </select>
                     ) : (
@@ -476,13 +458,6 @@ export const CustomerLoans: React.FC = () => {
 
                 <div className="flex items-center justify-end gap-2 pt-2">
                   <button
-                    type="button"
-                    onClick={() => setIsApplyModalOpen(false)}
-                    className="px-4 py-2 border border-[#DDE7DF] rounded-xl text-xs font-semibold cursor-pointer"
-                  >
-                    Cancel
-                  </button>
-                  <button
                     type="submit"
                     disabled={!currentQuote || submitting || !customerId || !!productError}
                     className="px-5 py-2 bg-[#075B38] hover:bg-[#05462A] text-white font-bold text-xs rounded-xl shadow-xs cursor-pointer"
@@ -492,8 +467,8 @@ export const CustomerLoans: React.FC = () => {
                 </div>
               </form>
             )}
-          </div>
-        </div>
+                    </div>
+        </WorkspaceDialog>
       )}
     </div>
   )

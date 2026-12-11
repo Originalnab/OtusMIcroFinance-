@@ -6,6 +6,7 @@ from sqlalchemy import (
     Float,
     Integer,
     Boolean,
+    Date,
     DateTime,
     ForeignKey,
     Text,
@@ -30,6 +31,10 @@ class Branch(Base):
 class User(Base):
     __tablename__ = "users"
     id = Column(String, primary_key=True, default=_uuid)
+    password_hash = Column(String, nullable=True)
+    session_version = Column(Integer, nullable=False, default=0)
+    recovery_digest = Column(String, nullable=True, unique=True)
+    recovery_expires_at = Column(DateTime, nullable=True)
     identifier = Column(String, unique=True, nullable=False)  # Phone or email
     full_name = Column(String, nullable=False)
     role = Column(String, nullable=False)  # customer, field_officer, staff, manager, admin, super_admin
@@ -40,6 +45,10 @@ class User(Base):
 
 class Customer(Base):
     __tablename__ = "customers"
+
+    @property
+    def sign_in_linked(self):
+        return bool(self.user_id)
     id = Column(String, primary_key=True, default=_uuid)
     user_id = Column(String, ForeignKey("users.id"), nullable=True)
     account_number = Column(String, unique=True, nullable=False)
@@ -111,6 +120,7 @@ class Collection(Base):
     officer_id = Column(String, nullable=False)
     officer_name = Column(String, nullable=False)
     status = Column(String, default="pending_reconciliation")  # pending_reconciliation, handed_over, reconciled, posted
+    handover_reference = Column(String, nullable=True)
     location = Column(String, nullable=True)
     timestamp = Column(DateTime, default=datetime.datetime.utcnow)
 
@@ -202,6 +212,8 @@ class FinancialProduct(Base):
     # Financial Terms
     min_amount = Column(Float, default=100.0)
     max_amount = Column(Float, default=10000.0)
+    scheduled_interest_rate = Column(Float, nullable=True)
+    pricing_effective_on = Column(Date, nullable=True)
     interest_rate = Column(Float, default=3.5)  # Monthly % for loans, Annual % for savings
     repayment_options = Column(JSON, nullable=True)
     fixed_interest_amount = Column(Float, nullable=True)

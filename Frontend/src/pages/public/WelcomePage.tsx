@@ -1,17 +1,8 @@
 import React from 'react'
-import { Link, useNavigate } from 'react-router-dom'
+import { Link } from 'react-router-dom'
 import { ArrowRight, Sparkles } from 'lucide-react'
 
 export const WelcomePage: React.FC = () => {
-  const navigate = useNavigate()
-
-  React.useEffect(() => {
-    // If accessed on full screen desktop, automatically redirect to the primary desktop landing/login experience
-    if (window.innerWidth >= 1024) {
-      navigate('/', { replace: true })
-    }
-  }, [navigate])
-
   return (
     <div className="min-h-screen bg-[#F8FAF9] flex items-center justify-center font-sans selection:bg-[#DCF5E2] selection:text-[#06472F] p-0 sm:p-4">
       {/* Container Box: Full screen on mobile, elegant mobile frame on desktop */}
@@ -137,10 +128,11 @@ export const WelcomePage: React.FC = () => {
             to="/register"
             className="w-full py-4 px-6 rounded-full bg-[#075B38] hover:bg-[#05462A] text-white font-black text-base shadow-md flex items-center justify-center gap-2 transition-all cursor-pointer"
           >
-            <span>Get Started</span>
+            <span>Open an account</span>
             <ArrowRight className="w-5 h-5 text-white" />
           </Link>
 
+          <Link to="/loan-calculator" className="block text-sm font-semibold text-otus-800 underline">Estimate a loan</Link>
           {/* Secondary Link: Already have an account? Sign In */}
           <div className="text-xs text-[#14251B]">
             Already have an account?{' '}

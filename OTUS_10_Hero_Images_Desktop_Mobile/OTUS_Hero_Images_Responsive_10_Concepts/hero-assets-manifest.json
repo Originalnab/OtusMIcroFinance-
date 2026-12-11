@@ -1,0 +1,82 @@
+[
+  {
+    "id": "01-welcome",
+    "usage": "Welcome / Landing",
+    "source": "standalone",
+    "desktop": "desktop/01-welcome.webp",
+    "mobile": "mobile/01-welcome.webp",
+    "master": "masters/01-welcome.png"
+  },
+  {
+    "id": "02-proudly-ghanaian",
+    "usage": "Registration / Login",
+    "source": "standalone",
+    "desktop": "desktop/02-proudly-ghanaian.webp",
+    "mobile": "mobile/02-proudly-ghanaian.webp",
+    "master": "masters/02-proudly-ghanaian.png"
+  },
+  {
+    "id": "03-build-savings",
+    "usage": "Savings / Susu",
+    "source": "standalone",
+    "desktop": "desktop/03-build-savings.webp",
+    "mobile": "mobile/03-build-savings.webp",
+    "master": "masters/03-build-savings.png"
+  },
+  {
+    "id": "04-business-loans",
+    "usage": "Loans / Business Growth",
+    "source": "standalone",
+    "desktop": "desktop/04-business-loans.webp",
+    "mobile": "mobile/04-business-loans.webp",
+    "master": "masters/04-business-loans.png"
+  },
+  {
+    "id": "05-save-together",
+    "usage": "Susu / Community Savings",
+    "source": "standalone",
+    "desktop": "desktop/05-save-together.webp",
+    "mobile": "mobile/05-save-together.webp",
+    "master": "masters/05-save-together.png"
+  },
+  {
+    "id": "06-field-officer",
+    "usage": "Field Officer / Collection",
+    "source": "standalone",
+    "desktop": "desktop/06-field-officer.webp",
+    "mobile": "mobile/06-field-officer.webp",
+    "master": "masters/06-field-officer.png"
+  },
+  {
+    "id": "07-customer-service",
+    "usage": "Staff / Customer Records",
+    "source": "collage crop",
+    "desktop": "desktop/07-customer-service.webp",
+    "mobile": "mobile/07-customer-service.webp",
+    "master": "masters/07-customer-service.png"
+  },
+  {
+    "id": "08-branch-manager",
+    "usage": "Manager / Loan Review",
+    "source": "collage crop",
+    "desktop": "desktop/08-branch-manager.webp",
+    "mobile": "mobile/08-branch-manager.webp",
+    "master": "masters/08-branch-manager.png"
+  },
+  {
+    "id": "09-operations",
+    "usage": "Admin / Operational Management",
+    "source": "collage crop",
+    "desktop": "desktop/09-operations.webp",
+    "mobile": "mobile/09-operations.webp",
+    "master": "masters/09-operations.png"
+  },
+  {
+    "id": "10-governance",
+    "usage": "Super Admin / Governance",
+    "source": "collage crop",
+    "desktop": "desktop/10-governance.webp",
+    "mobile": "mobile/10-governance.webp",
+    "master": "masters/10-governance.png"
+  }
+]
