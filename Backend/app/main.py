@@ -1,4 +1,5 @@
 from fastapi import FastAPI
+from sqlalchemy import inspect
 from fastapi.middleware.cors import CORSMiddleware
 from app.core.config import settings
 from app.db.session import engine, Base, SessionLocal
@@ -7,6 +8,19 @@ from app.api.v1.endpoints import api_router
 
 # Initialize Database tables
 Base.metadata.create_all(bind=engine)
+with engine.begin() as connection:
+    for table, column, column_type in (
+        ("financial_products", "repayment_options", "JSON"),
+        ("financial_products", "fixed_interest_amount", "FLOAT"),
+        ("loan_applications", "pricing_terms", "JSON"),
+        ("loan_applications", "offer", "JSON"),
+        ("loan_applications", "assignment_batch_id", "VARCHAR"),
+        ("loan_applications", "assignment_group_total_pesewas", "INTEGER"),
+        ("loan_applications", "assignment_group_id", "VARCHAR REFERENCES customer_groups(id)"),
+        ("loans", "pricing_terms", "JSON"),
+    ):
+        if column not in {field["name"] for field in inspect(connection).get_columns(table)}:
+            connection.exec_driver_sql(f"ALTER TABLE {table} ADD COLUMN {column} {column_type}")
 
 # Seed initial Ghanaian records
 with SessionLocal() as db:

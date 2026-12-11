@@ -1,9 +1,8 @@
-import React, { useState, useEffect, useCallback } from 'react'
+import React, { useRef, useState, useEffect, useCallback } from 'react'
 import { Link, useLocation, useNavigate } from 'react-router-dom'
 import { formatCurrency, formatDate } from '../../services/formatters'
 import { StatusBadge } from '../../components/common/StatusBadge'
 import { useToast } from '../../context/ToastContext'
-import { createCustomer } from '../../services/api'
 import {
   fetchFieldAssignedCustomers,
   fetchFieldDailySummary,
@@ -15,7 +14,6 @@ import {
 import {
   Calendar,
   Coins,
-  UserPlus,
   Banknote,
   Users,
   Search,
@@ -30,83 +28,7 @@ import {
   AlertCircle,
 } from 'lucide-react'
 
-// Default fallback customers in case backend is initializing
-const FALLBACK_CUSTOMERS: FieldAssignedCustomer[] = [
-  {
-    id: 'c0000001-0001-0001-0001-000000000001',
-    account_number: 'OTUS-ACC-2026-0001',
-    full_name: 'Akua Serwaa Boateng',
-    phone: '+233 24 123 4567',
-    occupation: 'Textiles & Fabrics Trader',
-    business_location: 'Makola Stall B-12',
-    ghana_card_number: 'GHA-718293041-9',
-    kyc_status: 'verified_manual',
-    products: 'Loan, Susu',
-    outstanding_loan: 3600,
-    susu_balance: 540,
-    susu_account_id: 's0000001-0001-0001-0001-000000000001',
-    loan_id: 'l0000001-0001-0001-0001-000000000001',
-  },
-  {
-    id: 'c0000002-0002-0002-0002-000000000002',
-    account_number: 'OTUS-ACC-2026-0004',
-    full_name: 'Yaw Mensah Asante',
-    phone: '+233 24 456 7890',
-    occupation: 'Electrical Hardware Merchant',
-    business_location: 'Opera Square Store #4',
-    ghana_card_number: 'GHA-829103940-1',
-    kyc_status: 'verified_manual',
-    products: 'Loan',
-    outstanding_loan: 2000,
-    susu_balance: null,
-    loan_id: 'l0000002-0002-0002-0002-000000000002',
-  },
-  {
-    id: 'c0000003-0003-0003-0003-000000000003',
-    account_number: 'OTUS-ACC-2026-0007',
-    full_name: 'Abena Mansa Owusu',
-    phone: '+233 20 876 5432',
-    occupation: 'Vegetables & Farm Produce Wholesaler',
-    business_location: 'Agbogbloshie Row 3',
-    ghana_card_number: 'GHA-993821049-3',
-    kyc_status: 'pending_review',
-    products: 'Susu',
-    outstanding_loan: null,
-    susu_balance: 820,
-    susu_account_id: 's0000003-0003-0003-0003-000000000003',
-  },
-  {
-    id: 'c0000004-0004-0004-0004-000000000004',
-    account_number: 'OTUS-ACC-2026-0010',
-    full_name: 'Kofi Boateng Agyeman',
-    phone: '+233 50 123 4567',
-    occupation: 'Mobile Phone Parts Dealer',
-    business_location: 'Circle Odawna',
-    ghana_card_number: 'GHA-554719023-7',
-    kyc_status: 'verified_manual',
-    products: 'Loan, Susu',
-    outstanding_loan: 1500,
-    susu_balance: 300,
-    susu_account_id: 's0000004-0004-0004-0004-000000000004',
-    loan_id: 'l0000004-0004-0004-0004-000000000004',
-  },
-  {
-    id: 'c0000005-0005-0005-0005-000000000005',
-    account_number: 'OTUS-ACC-2026-0012',
-    full_name: 'Adwoa Asante Frimpong',
-    phone: '+233 24 765 4321',
-    occupation: 'Wholesale Frozen Foods Dealer',
-    business_location: 'Kaneshie Market',
-    ghana_card_number: 'GHA-661029384-5',
-    kyc_status: 'verified_manual',
-    products: 'Loan',
-    outstanding_loan: 4200,
-    susu_balance: null,
-    loan_id: 'l0000005-0005-0005-0005-000000000005',
-  },
-]
-
-const DAILY_ROUTE_TARGET = 7500
+const DAILY_ROUTE_TARGET = 6000
 const OFFICER_ID = 'u0000001-f001-f001-f001-000000000001'
 const OFFICER_NAME = 'Kwame Osei Mensah'
 
@@ -114,22 +36,21 @@ export const FieldDashboard: React.FC = () => {
   const location = useLocation()
   const navigate = useNavigate()
   const toast = useToast()
-  const [customers, setCustomers] = useState<FieldAssignedCustomer[]>(FALLBACK_CUSTOMERS)
-  const [susuCollected, setSusuCollected] = useState(3460)
-  const [repaymentCollected, setRepaymentCollected] = useState(1820)
+  const [customers, setCustomers] = useState<FieldAssignedCustomer[]>([])
+  const [susuCollected, setSusuCollected] = useState(0)
+  const [repaymentCollected, setRepaymentCollected] = useState(0)
   const [receipts, setReceipts] = useState<CollectionRecord[]>([])
   const [activeTab, setActiveTab] = useState<'customers' | 'receipts'>('customers')
   const [productFilter, setProductFilter] = useState<'all' | 'susu' | 'loan'>('all')
   const [searchQuery, setSearchQuery] = useState('')
   const [loading, setLoading] = useState(true)
   const [submitting, setSubmitting] = useState(false)
+  const retry = useRef<{ fingerprint: string; id: string } | undefined>(undefined)
   const [errorNotice, setErrorNotice] = useState<string | null>(null)
 
-  const [modalMode, setModalMode] = useState<'susu' | 'repayment' | 'register' | null>(null)
+  const [modalMode, setModalMode] = useState<'susu' | 'repayment' | null>(null)
   const [selectedCustomerId, setSelectedCustomerId] = useState<string>('')
-  const [amountInput, setAmountInput] = useState('50')
-  const [newCustomerPhone, setNewCustomerPhone] = useState('')
-  const [newCustomerName, setNewCustomerName] = useState('')
+  const [amountInput, setAmountInput] = useState('')
   const [actionSuccess, setActionSuccess] = useState(false)
 
   const closeModal = useCallback(() => {
@@ -144,11 +65,11 @@ export const FieldDashboard: React.FC = () => {
     try {
       setLoading(true)
       const [fetchedCustomers, summary] = await Promise.all([
-        fetchFieldAssignedCustomers().catch(() => null),
-        fetchFieldDailySummary().catch(() => null),
+        fetchFieldAssignedCustomers(),
+        fetchFieldDailySummary(),
       ])
 
-      if (fetchedCustomers && fetchedCustomers.length > 0) {
+      if (fetchedCustomers) {
         setCustomers(fetchedCustomers)
       }
       if (summary) {
@@ -157,7 +78,7 @@ export const FieldDashboard: React.FC = () => {
         setReceipts(summary.receipts)
       }
     } catch (err: unknown) {
-      console.warn('Dashboard API sync notice:', err)
+      setErrorNotice(err instanceof Error ? err.message : 'Could not load field work.')
     } finally {
       setLoading(false)
     }
@@ -170,17 +91,15 @@ export const FieldDashboard: React.FC = () => {
   // Route-aware modal trigger when clicking sidebar collection/repayment links
   useEffect(() => {
     if (location.pathname === '/field/collections/new') {
-      const akua = customers.find((c) => c.full_name.includes('Akua')) || customers[0]
-      if (akua) setSelectedCustomerId(akua.id)
-      setAmountInput('50')
+      setSelectedCustomerId('')
+      setAmountInput('')
       setModalMode('susu')
     } else if (location.pathname === '/field/repayments/new') {
-      const yaw = customers.find((c) => c.full_name.includes('Yaw')) || customers[1]
-      if (yaw) setSelectedCustomerId(yaw.id)
-      setAmountInput('250')
+      setSelectedCustomerId('')
+      setAmountInput('')
       setModalMode('repayment')
     }
-  }, [location.pathname, customers])
+  }, [location.pathname])
 
   const totalCollectedToday = susuCollected + repaymentCollected
   const targetPct = Math.min(100, Math.round((totalCollectedToday / DAILY_ROUTE_TARGET) * 100))
@@ -202,10 +121,10 @@ export const FieldDashboard: React.FC = () => {
   const openCollectForCustomer = (c: FieldAssignedCustomer) => {
     setSelectedCustomerId(c.id)
     if (c.susu_balance !== null && c.susu_balance !== undefined) {
-      setAmountInput('50')
+      setAmountInput('')
       setModalMode('susu')
     } else {
-      setAmountInput('250')
+      setAmountInput('')
       setModalMode('repayment')
     }
   }
@@ -215,62 +134,27 @@ export const FieldDashboard: React.FC = () => {
     setErrorNotice(null)
     const amt = parseFloat(amountInput) || 0
 
-    if (amt <= 0 && modalMode !== 'register') {
+    if (amt <= 0) {
       setErrorNotice('Amount must be greater than zero.')
       return
     }
 
     setSubmitting(true)
-    const activeCustomer = customers.find((c) => c.id === selectedCustomerId) || customers[0]
+    const activeCustomer = customers.find((c) => c.id === selectedCustomerId)
 
     try {
-      if (modalMode === 'register') {
-        const dummyCard = `GHA-${Math.floor(100000000 + Math.random() * 900000000)}-1`
-        await createCustomer({
-          full_name: newCustomerName,
-          phone: newCustomerPhone,
-          occupation: 'Makola Market Trader',
-          ghana_card_number: dummyCard,
-          business_location: 'Makola Market Zone B',
-          residential_address: 'Accra Central',
-          assigned_officer_id: OFFICER_ID,
-          assigned_officer_name: OFFICER_NAME,
-        })
-        toast.success(
-          'Customer Enrolled in SQLite',
-          `${newCustomerName} has been assigned to Makola Zone B roster.`
-        )
-      } else if (modalMode === 'susu' && activeCustomer) {
-        await recordFieldCollection({
-          customer_id: activeCustomer.id,
-          customer_name: activeCustomer.full_name,
-          account_id: activeCustomer.susu_account_id || activeCustomer.id,
-          amount: amt,
-          collection_type: 'susu',
-          officer_id: OFFICER_ID,
-          officer_name: OFFICER_NAME,
-          location: activeCustomer.business_location || 'Makola Market',
-        })
-        toast.success(
-          'Susu Collection Confirmed',
-          `GH₵ ${amt.toFixed(2)} recorded for ${activeCustomer.full_name}. Saved to database.`
-        )
-      } else if (modalMode === 'repayment' && activeCustomer) {
-        await recordFieldRepayment({
-          loan_id: activeCustomer.loan_id || '',
-          customer_id: activeCustomer.id,
-          customer_name: activeCustomer.full_name,
-          amount: amt,
-          officer_id: OFFICER_ID,
-          officer_name: OFFICER_NAME,
-          location: activeCustomer.business_location || 'Makola Market',
-        })
-        toast.success(
-          'Loan Repayment Saved',
-          `GH₵ ${amt.toFixed(2)} received from ${activeCustomer.full_name}. Outstanding reduced.`
-        )
+      if (!activeCustomer) throw new Error('Select a customer first.')
+      const fingerprint = `${modalMode}:${activeCustomer.id}:${amt}`
+      if (retry.current?.fingerprint !== fingerprint) retry.current = { fingerprint, id: crypto.randomUUID() }
+      const payload = {
+        request_id: retry.current.id, customer_id: activeCustomer.id, customer_name: activeCustomer.full_name,
+        amount: amt, officer_id: OFFICER_ID, officer_name: OFFICER_NAME, location: activeCustomer.business_location,
       }
-
+      const receipt = modalMode === 'susu'
+        ? await recordFieldCollection({ ...payload, account_id: activeCustomer.susu_account_id || '', collection_type: 'susu' })
+        : await recordFieldRepayment({ ...payload, loan_id: activeCustomer.loan_id || '' })
+      retry.current = undefined
+      toast.success('Receipt recorded', `${formatCurrency(receipt.amount)} | ${receipt.reference}`)
       // Refresh data from DB to reflect new collections, totals, and balances
       await loadDashboardData()
       setActionSuccess(true)
@@ -280,19 +164,8 @@ export const FieldDashboard: React.FC = () => {
       }, 1200)
     } catch (err: unknown) {
       const msg = err instanceof Error ? err.message : 'Action failed'
-      toast.error('Sync Notice', msg)
-      // Fallback local update so UI remains functional even during server maintenance
-      if (modalMode === 'susu') {
-        setSusuCollected((prev) => prev + amt)
-      } else if (modalMode === 'repayment') {
-        setRepaymentCollected((prev) => prev + amt)
-      }
-      setActionSuccess(true)
-      setTimeout(() => {
-        setActionSuccess(false)
-        closeModal()
-      }, 1200)
-      console.warn('Backend persistence error fallback:', msg)
+      setErrorNotice(msg)
+      toast.error('Cash could not be recorded', msg)
     } finally {
       setSubmitting(false)
     }
@@ -308,6 +181,7 @@ export const FieldDashboard: React.FC = () => {
       />
 
       <div className="relative z-10 space-y-5">
+        {errorNotice && !modalMode && <p role="alert" className="rounded-lg bg-red-50 p-3 text-sm text-red-700">{errorNotice}</p>}
         {/* 1. Hero Section Row */}
         <div className="grid grid-cols-1 lg:grid-cols-12 gap-4 items-stretch">
           {/* Left: Deep Forest Green Hero Banner with Route Progress */}
@@ -373,7 +247,7 @@ export const FieldDashboard: React.FC = () => {
             </div>
           </div>
 
-          {/* Right: Live Split Breakdown + 3 Quick Action Tiles */}
+          {/* Right: Live Split Breakdown + Cash actions */}
           <div className="lg:col-span-5 flex flex-col justify-between gap-3">
             {/* 2-metric split */}
             <div className="grid grid-cols-2 gap-3">
@@ -395,28 +269,13 @@ export const FieldDashboard: React.FC = () => {
               </div>
             </div>
 
-            {/* 3 Quick Action Tiles */}
-            <div className="bg-[#F2FAF5] rounded-2xl border border-[#DCEEE2] grid grid-cols-3 divide-x divide-[#DCEEE2] overflow-hidden shadow-2xs flex-1">
+            {/* Cash actions */}
+            <div className="bg-[#F2FAF5] rounded-2xl border border-[#DCEEE2] grid grid-cols-2 divide-x divide-[#DCEEE2] overflow-hidden shadow-2xs flex-1">
               <button
                 type="button"
                 onClick={() => {
-                  setNewCustomerName('')
-                  setNewCustomerPhone('')
-                  setModalMode('register')
-                }}
-                className="py-3.5 px-2 flex flex-col items-center justify-center gap-1.5 hover:bg-[#E6F5EC] transition-colors cursor-pointer text-center"
-              >
-                <UserPlus className="w-5 h-5 text-[#075B38]" />
-                <span className="text-[11px] font-bold text-[#14251B] leading-tight">
-                  Register<br />Customer
-                </span>
-              </button>
-
-              <button
-                type="button"
-                onClick={() => {
-                  if (customers.length > 0) setSelectedCustomerId(customers[0].id)
-                  setAmountInput('50')
+                  setSelectedCustomerId('')
+                  setAmountInput('')
                   setModalMode('susu')
                 }}
                 className="py-3.5 px-2 flex flex-col items-center justify-center gap-1.5 hover:bg-[#E6F5EC] transition-colors cursor-pointer text-center"
@@ -430,9 +289,8 @@ export const FieldDashboard: React.FC = () => {
               <button
                 type="button"
                 onClick={() => {
-                  const withLoan = customers.find((c) => c.outstanding_loan && c.outstanding_loan > 0) || customers[0]
-                  if (withLoan) setSelectedCustomerId(withLoan.id)
-                  setAmountInput('250')
+                  setSelectedCustomerId('')
+                  setAmountInput('')
                   setModalMode('repayment')
                 }}
                 className="py-3.5 px-2 flex flex-col items-center justify-center gap-1.5 hover:bg-[#E6F5EC] transition-colors cursor-pointer text-center"
@@ -618,7 +476,7 @@ export const FieldDashboard: React.FC = () => {
                             </span>
                           </td>
                           <td className="py-2.5 px-3 text-center whitespace-nowrap">
-                            <StatusBadge status={r.status} />
+                            <StatusBadge status={r.status} label={r.status === "pending_reconciliation" ? "Awaiting cash handover" : r.status === "reconciled" ? "Cash received" : undefined} />
                           </td>
                         </tr>
                       ))
@@ -695,17 +553,13 @@ export const FieldDashboard: React.FC = () => {
         </div>
       </div>
 
-      {/* Action Modal (Susu / Loan Repayment / Register Customer) */}
+      {/* Cash receipt form */}
       {modalMode && (
         <div className="fixed inset-0 bg-black/40 z-50 flex items-center justify-center p-4">
           <div className="bg-white rounded-2xl max-w-md w-full p-6 shadow-xl border border-[#DDE7DF] space-y-4">
             <div className="flex items-center justify-between border-b border-[#EFF4F0] pb-3">
               <h3 className="font-bold text-[#14251B] text-base">
-                {modalMode === 'susu'
-                  ? 'Collect Savings / Susu'
-                  : modalMode === 'repayment'
-                  ? 'Collect Loan Repayment'
-                  : 'Register New Customer'}
+                {modalMode === 'susu' ? 'Record savings collection' : 'Record loan repayment'}
               </h3>
               <button
                 onClick={closeModal}
@@ -726,45 +580,14 @@ export const FieldDashboard: React.FC = () => {
               <div className="py-6 text-center space-y-2 text-[#075B38]">
                 <CheckCircle2 className="w-12 h-12 mx-auto" />
                 <h4 className="font-bold text-base">
-                  {modalMode === 'register' ? 'Customer Registered' : 'Collection Persisted in Database'}
+                  Receipt recorded
                 </h4>
                 <p className="text-xs text-[#526458]">
-                  Stored with unique UUID and assigned to Accra Central Branch reconciliation.
+                  Keep the receipt reference for your cash handover.
                 </p>
               </div>
             ) : (
               <form onSubmit={handleModalSubmit} className="space-y-4">
-                {modalMode === 'register' ? (
-                  <>
-                    <div>
-                      <label className="block text-xs font-semibold text-[#14251B] mb-1">
-                        Customer Full Name
-                      </label>
-                      <input
-                        type="text"
-                        required
-                        value={newCustomerName}
-                        onChange={(e) => setNewCustomerName(e.target.value)}
-                        placeholder="e.g. Efua Mansa"
-                        className="w-full text-sm px-3 py-2 border border-[#DDE7DF] rounded-xl bg-[#F8FAF9]"
-                      />
-                    </div>
-                    <div>
-                      <label className="block text-xs font-semibold text-[#14251B] mb-1">
-                        Phone Number
-                      </label>
-                      <input
-                        type="tel"
-                        required
-                        value={newCustomerPhone}
-                        onChange={(e) => setNewCustomerPhone(e.target.value)}
-                        placeholder="+233 24 000 0000"
-                        className="w-full text-sm px-3 py-2 border border-[#DDE7DF] rounded-xl bg-[#F8FAF9]"
-                      />
-                    </div>
-                  </>
-                ) : (
-                  <>
                     <div>
                       <label className="block text-xs font-semibold text-[#14251B] mb-1">
                         Assigned Customer
@@ -774,7 +597,9 @@ export const FieldDashboard: React.FC = () => {
                         onChange={(e) => setSelectedCustomerId(e.target.value)}
                         className="w-full text-sm px-3 py-2 border border-[#DDE7DF] rounded-xl bg-[#F8FAF9]"
                       >
-                        {customers.map((c) => (
+                        <option value="">Select customer</option>
+                        {customers.filter((customer) => modalMode === 'susu'
+                          ? !!customer.susu_account_id : !!customer.loan_id && (customer.outstanding_loan ?? 0) > 0).map((c) => (
                           <option key={c.id} value={c.id}>
                             {c.full_name} ({c.account_number})
                           </option>
@@ -787,16 +612,14 @@ export const FieldDashboard: React.FC = () => {
                       </label>
                       <input
                         type="number"
-                        min="5"
-                        step="5"
+                        min="0.01"
+                        step="0.01"
                         required
                         value={amountInput}
                         onChange={(e) => setAmountInput(e.target.value)}
                         className="w-full text-base font-bold px-3 py-2 border border-[#DDE7DF] rounded-xl bg-[#F8FAF9]"
                       />
                     </div>
-                  </>
-                )}
 
                 <div className="flex justify-end gap-2 pt-2">
                   <button

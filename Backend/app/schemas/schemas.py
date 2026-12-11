@@ -1,6 +1,7 @@
-from pydantic import BaseModel
+from pydantic import BaseModel, Field
 from typing import Optional, List
-from datetime import datetime
+from datetime import date, datetime
+from uuid import UUID
 
 
 class UserBase(BaseModel):
@@ -25,6 +26,7 @@ class CustomerOut(BaseModel):
     email: Optional[str] = None
     occupation: str
     business_location: Optional[str] = None
+    residential_address: Optional[str] = None
     ghana_card_number: str
     kyc_status: str
     assigned_officer_id: Optional[str] = None
@@ -45,16 +47,25 @@ class CollectionCreate(BaseModel):
 
 
 class LoanQuoteRequest(BaseModel):
-    amount: float
+    product_id: str
+    amount: float = Field(gt=0, allow_inf_nan=False)
     term_months: int
 
 
 class LoanQuoteResponse(BaseModel):
     principal: float
-    interest_rate: float
+    product_id: str
+    product_name: str
+    term_months: int
+    interest_rate: Optional[float]
+    interest_calc_method: str
     total_interest: float
+    processing_fee: float
     total_repayable: float
-    monthly_instalment: float
+    repayment_frequency: str
+    installments: list[float]
+    pricing_inputs: Optional[dict] = None
+    estimated_apr: Optional[float] = None
 
 
 class AuditEventOut(BaseModel):
@@ -113,10 +124,11 @@ class FieldAssignedCustomerOut(BaseModel):
 
 
 class FieldCollectionCreate(BaseModel):
+    request_id: Optional[UUID] = None
     customer_id: str
     customer_name: str
     account_id: str         # savings account id OR loan id
-    amount: float
+    amount: float = Field(gt=0, allow_inf_nan=False)
     collection_type: str    # "susu" | "repayment"
     officer_id: str
     officer_name: str
@@ -125,9 +137,10 @@ class FieldCollectionCreate(BaseModel):
 
 class FieldRepaymentCreate(BaseModel):
     loan_id: str
+    request_id: Optional[UUID] = None
     customer_id: str
     customer_name: str
-    amount: float
+    amount: float = Field(gt=0, allow_inf_nan=False)
     officer_id: str
     officer_name: str
     location: Optional[str] = None
@@ -182,11 +195,12 @@ class CustomerCreate(BaseModel):
     next_of_kin_name: str = "Next of Kin"
     next_of_kin_phone: str = "+233 24 000 0000"
     next_of_kin_relationship: str = "Relative"
-    assigned_officer_id: Optional[str] = "u0000001-f001-f001-f001-000000000001"
-    assigned_officer_name: Optional[str] = "Kwame Osei Mensah"
+    assigned_officer_id: Optional[str] = None
+    assigned_officer_name: Optional[str] = None
 
 
 class CustomerUpdate(BaseModel):
+    assigned_officer_id: Optional[str] = None
     full_name: Optional[str] = None
     phone: Optional[str] = None
     email: Optional[str] = None
@@ -207,27 +221,60 @@ class LoanApplicationCreate(BaseModel):
     customer_id: str
     customer_name: str
     customer_phone: str
-    product_name: str = "Market Trader Working Capital Loan"
-    amount_requested: float
+    product_id: str
+    expected_quote: Optional[LoanQuoteResponse] = None
+    amount_requested: float = Field(gt=0, allow_inf_nan=False)
     term_months: int = 6
     purpose: str
     monthly_income_estimate: float
     business_type: str = "Market Trading"
 
 
+class CustomerGroupInput(BaseModel):
+    name: str = Field(min_length=1, max_length=120)
+    member_ids: list[str] = Field(min_length=1, max_length=100)
+    leader_id: Optional[str] = None
+
+
+class LoanAssignmentRow(LoanApplicationCreate):
+    group_id: Optional[str] = None
+
+
+class LoanAssignmentBatch(BaseModel):
+    batch_id: UUID
+    group_total_pesewas: Optional[int] = Field(default=None, gt=0, le=2_147_483_647)
+    applications: list[LoanAssignmentRow] = Field(min_length=1, max_length=100)
+
+
 class LoanApplicationReviewRequest(BaseModel):
     decision: str  # "approved" | "rejected"
     decision_reason: Optional[str] = None
     reviewed_by: str = "David K. Annan (Manager)"
+    disbursement_date: Optional[date] = None
+
+
+class LoanOfferAcceptance(BaseModel):
+    offer_id: str
+    customer_id: str
+
+
+class LoanDisbursementRequest(BaseModel):
+    offer_id: str
+    payment_reference: str = Field(min_length=1, max_length=120)
 
 
 class LoanApplicationOut(BaseModel):
     id: str
+    assignment_batch_id: Optional[str] = None
+    assignment_group_total_pesewas: Optional[int] = None
+    assignment_group_id: Optional[str] = None
     application_number: str
     customer_id: str
     customer_name: str
     customer_phone: str
     product_name: str
+    pricing_terms: Optional[LoanQuoteResponse] = None
+    offer: Optional[dict] = None
     amount_requested: float
     term_months: int
     purpose: str
@@ -244,9 +291,10 @@ class LoanApplicationOut(BaseModel):
 
 
 class SavingsDepositCreate(BaseModel):
+    request_id: Optional[UUID] = None
     customer_id: str
     account_id: str
-    amount: float
+    amount: float = Field(gt=0, allow_inf_nan=False)
     teller_id: str = "user-staff-001"
     teller_name: str = "Emmanuel Adjei"
     location: str = "Accra Central Counter"
@@ -261,7 +309,7 @@ class SavingsAccountCreate(BaseModel):
 
 
 class LoanRepayRequest(BaseModel):
-    amount: float
+    amount: float = Field(gt=0, allow_inf_nan=False)
     payer_name: str
     payer_phone: str
     payment_method: str = "momo_cash"
@@ -276,12 +324,20 @@ class UserCreate(BaseModel):
 
 
 class BatchReconcileRequest(BaseModel):
-    manager_id: str = "u0000008-m001-m001-m001-000000000001"
-    manager_name: str = "David K. Annan"
-    notes: Optional[str] = "Physical cash count verified and posted"
+    request_id: UUID
+    receipt_ids: list[str] = Field(min_length=1, max_length=500)
+    cash_received: float = Field(gt=0, allow_inf_nan=False)
+    notes: Optional[str] = None
 
 
 # ── Financial Products Schemas ───────────────────────────────────────────────
+
+class RepaymentOption(BaseModel):
+    term_months: int = Field(ge=1, le=120)
+    repayment_frequency: Optional[str] = None
+    interest_rate: Optional[float] = Field(default=None, ge=0, allow_inf_nan=False)
+    fixed_interest_amount: Optional[float] = Field(default=None, ge=0, allow_inf_nan=False)
+
 
 class FinancialProductBase(BaseModel):
     code: str
@@ -294,10 +350,12 @@ class FinancialProductBase(BaseModel):
     min_amount: float = 100.0
     max_amount: float = 10000.0
     interest_rate: float = 3.5
+    fixed_interest_amount: Optional[float] = Field(default=None, ge=0, allow_inf_nan=False)
     interest_calc_method: str = "flat"
     min_tenure_months: int = 1
     max_tenure_months: int = 12
     repayment_frequency: str = "monthly"
+    repayment_options: Optional[list[RepaymentOption]] = None
     processing_fee_pct: float = 2.0
     grace_period_days: int = 7
 
@@ -329,10 +387,12 @@ class FinancialProductUpdate(BaseModel):
     min_amount: Optional[float] = None
     max_amount: Optional[float] = None
     interest_rate: Optional[float] = None
+    fixed_interest_amount: Optional[float] = Field(default=None, ge=0, allow_inf_nan=False)
     interest_calc_method: Optional[str] = None
     min_tenure_months: Optional[int] = None
     max_tenure_months: Optional[int] = None
     repayment_frequency: Optional[str] = None
+    repayment_options: Optional[list[RepaymentOption]] = None
     processing_fee_pct: Optional[float] = None
     grace_period_days: Optional[int] = None
     cycle_days: Optional[int] = None

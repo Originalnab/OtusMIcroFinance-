@@ -173,17 +173,26 @@ export const LoginPage: React.FC = () => {
   const [showPassword, setShowPassword] = useState(false)
   const [selectedRole, setSelectedRole] = useState<Role>('customer')
   const [showDemo, setShowDemo] = useState(false)
-  const { loginAs } = useAuth()
+  const { loginAs, login, demoEnabled } = useAuth()
+  const [loginError, setLoginError] = useState('')
   const navigate = useNavigate()
 
-  const handleLogin = (e: React.FormEvent) => {
+  const handleLogin = async (e: React.FormEvent) => {
     e.preventDefault()
-    loginAs(selectedRole)
-    routeAfterLogin(selectedRole)
+    setLoginError('')
+    try {
+      routeAfterLogin(await login(identifier, password))
+    } catch (error) {
+      setLoginError((error as Error).message)
+    }
   }
 
   const routeAfterLogin = (role: Role) => {
-    if (role === 'customer') navigate('/customer/dashboard')
+    if (role === 'customer') {
+      const params = new URLSearchParams(window.location.search)
+      if (params.has('product')) navigate(`/customer/loans?${params}`)
+      else navigate('/customer/dashboard')
+    }
     else if (role === 'field_officer') navigate('/field/dashboard')
     else if (role === 'staff') navigate('/staff/dashboard')
     else if (role === 'manager') navigate('/manager/dashboard')
@@ -193,6 +202,7 @@ export const LoginPage: React.FC = () => {
 
   /** One-click demo login: select persona → instantly authenticate & navigate */
   const handleDemoSelect = (p: DemoPersona) => {
+    if (!demoEnabled) return
     setSelectedRole(p.role)
     setIdentifier(p.phone)
     setPassword('demo-pass')
@@ -290,7 +300,9 @@ export const LoginPage: React.FC = () => {
               </p>
             </div>
 
+            <a href="/loan-calculator" className="mb-2 inline-block text-sm font-semibold text-[#075B38] underline">Loan calculator</a>
             <form onSubmit={handleLogin} className="flex flex-col gap-2.5">
+              {loginError && <p role="alert" className="text-sm text-red-700">{loginError}</p>}
               {/* Phone */}
               <div className="flex items-center border border-[#DDE7DF] rounded-2xl px-3 py-[10px] bg-white focus-within:ring-2 focus-within:ring-[#075B38] focus-within:border-transparent transition-all gap-2">
                 <Phone className="w-[17px] h-[17px] text-[#075B38] shrink-0" />
@@ -366,7 +378,7 @@ export const LoginPage: React.FC = () => {
 
               {/* ── Demo Panel (mobile — single column) ── */}
               <DemoPanel
-                open={showDemo}
+                open={demoEnabled && showDemo}
                 onToggle={() => setShowDemo((v) => !v)}
                 onSelect={handleDemoSelect}
                 activeRole={selectedRole}
@@ -536,7 +548,9 @@ export const LoginPage: React.FC = () => {
                   </p>
                 </div>
 
-                <form onSubmit={handleLogin} className="space-y-4">
+                <a href="/loan-calculator" className="mb-2 inline-block text-sm font-semibold text-[#075B38] underline">Loan calculator</a>
+            <form onSubmit={handleLogin} className="space-y-4">
+                  {loginError && <p role="alert" className="text-sm text-red-700">{loginError}</p>}
                   {/* Email / Phone */}
                   <div>
                     <label className="block text-xs font-bold text-[#14251B] mb-1.5">
@@ -600,7 +614,7 @@ export const LoginPage: React.FC = () => {
 
                   {/* Demo Panel */}
                   <DemoPanel
-                    open={showDemo}
+                    open={demoEnabled && showDemo}
                     onToggle={() => setShowDemo((v) => !v)}
                     onSelect={handleDemoSelect}
                     activeRole={selectedRole}

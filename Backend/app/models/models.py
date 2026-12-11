@@ -9,6 +9,7 @@ from sqlalchemy import (
     DateTime,
     ForeignKey,
     Text,
+    JSON,
 )
 from sqlalchemy.orm import relationship
 from app.db.session import Base
@@ -79,6 +80,7 @@ class SavingsAccount(Base):
 
 class Loan(Base):
     __tablename__ = "loans"
+    pricing_terms = Column(JSON, nullable=True)
     id = Column(String, primary_key=True, default=_uuid)
     loan_number = Column(String, unique=True, nullable=False)
     customer_id = Column(String, ForeignKey("customers.id"), nullable=False)
@@ -146,8 +148,29 @@ class AuditEvent(Base):
     correlation_id = Column(String, nullable=False)
 
 
+class CustomerGroup(Base):
+    __tablename__ = "customer_groups"
+    id = Column(String, primary_key=True, default=_uuid)
+    branch_id = Column(String, ForeignKey("branches.id"), nullable=False, index=True)
+    name = Column(String, nullable=False)
+    member_ids = Column(JSON, nullable=False)
+    leader_id = Column(String, ForeignKey("customers.id"), nullable=True)
+
+
+class GroupLoanSplit(Base):
+    __tablename__ = "group_loan_splits"
+    id = Column(String, primary_key=True)
+    request_fingerprint = Column(String, nullable=False)
+    customer_ids = Column(JSON, nullable=False)
+
+
 class LoanApplication(Base):
     __tablename__ = "loan_applications"
+    assignment_batch_id = Column(String, nullable=True)
+    assignment_group_total_pesewas = Column(Integer, nullable=True)
+    assignment_group_id = Column(String, ForeignKey("customer_groups.id"), nullable=True)
+    offer = Column(JSON, nullable=True)
+    pricing_terms = Column(JSON, nullable=True)
     id = Column(String, primary_key=True, default=_uuid)
     application_number = Column(String, unique=True, nullable=False)
     customer_id = Column(String, ForeignKey("customers.id"), nullable=False)
@@ -180,6 +203,8 @@ class FinancialProduct(Base):
     min_amount = Column(Float, default=100.0)
     max_amount = Column(Float, default=10000.0)
     interest_rate = Column(Float, default=3.5)  # Monthly % for loans, Annual % for savings
+    repayment_options = Column(JSON, nullable=True)
+    fixed_interest_amount = Column(Float, nullable=True)
     interest_calc_method = Column(String, default="flat")  # 'flat', 'reducing_balance'
     min_tenure_months = Column(Integer, default=1)
     max_tenure_months = Column(Integer, default=12)

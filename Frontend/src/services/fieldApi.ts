@@ -1,3 +1,4 @@
+import { authFetch } from './session'
 import { API_BASE } from '../config/api'
 export { API_BASE }
 
@@ -52,7 +53,7 @@ export async function fetchFieldAssignedCustomers(officerId?: string): Promise<F
   const url = officerId
     ? `${API_BASE}/field/assigned-customers?officer_id=${encodeURIComponent(officerId)}`
     : `${API_BASE}/field/assigned-customers`
-  const res = await fetch(url)
+  const res = await authFetch(url)
   if (!res.ok) {
     throw new Error(`Failed to fetch assigned customers: ${res.statusText}`)
   }
@@ -63,7 +64,7 @@ export async function fetchTodayCollections(officerId?: string): Promise<Collect
   const url = officerId
     ? `${API_BASE}/field/collections/today?officer_id=${encodeURIComponent(officerId)}`
     : `${API_BASE}/field/collections/today`
-  const res = await fetch(url)
+  const res = await authFetch(url)
   if (!res.ok) {
     throw new Error(`Failed to fetch today's collections: ${res.statusText}`)
   }
@@ -74,7 +75,7 @@ export async function fetchFieldDailySummary(officerId?: string): Promise<DailyS
   const url = officerId
     ? `${API_BASE}/field/daily-summary?officer_id=${encodeURIComponent(officerId)}`
     : `${API_BASE}/field/daily-summary`
-  const res = await fetch(url)
+  const res = await authFetch(url)
   if (!res.ok) {
     throw new Error(`Failed to fetch daily summary: ${res.statusText}`)
   }
@@ -82,6 +83,7 @@ export async function fetchFieldDailySummary(officerId?: string): Promise<DailyS
 }
 
 export async function recordFieldCollection(payload: {
+  request_id?: string
   customer_id: string
   customer_name: string
   account_id: string
@@ -91,7 +93,7 @@ export async function recordFieldCollection(payload: {
   officer_name: string
   location?: string
 }): Promise<CollectionRecord> {
-  const res = await fetch(`${API_BASE}/field/collections`, {
+  const res = await authFetch(`${API_BASE}/field/collections`, {
     method: 'POST',
     headers: { 'Content-Type': 'application/json' },
     body: JSON.stringify(payload),
@@ -104,6 +106,7 @@ export async function recordFieldCollection(payload: {
 }
 
 export async function recordFieldRepayment(payload: {
+  request_id?: string
   loan_id: string
   customer_id: string
   customer_name: string
@@ -112,7 +115,7 @@ export async function recordFieldRepayment(payload: {
   officer_name: string
   location?: string
 }): Promise<CollectionRecord> {
-  const res = await fetch(`${API_BASE}/field/repayments`, {
+  const res = await authFetch(`${API_BASE}/field/repayments`, {
     method: 'POST',
     headers: { 'Content-Type': 'application/json' },
     body: JSON.stringify(payload),

@@ -1,19 +1,18 @@
 import React, { useState, useEffect } from 'react'
 import { useLocation, useNavigate } from 'react-router-dom'
-import {
-  INITIAL_CUSTOMER_PROFILE,
-  INITIAL_TRANSACTIONS,
-  INITIAL_SAVINGS_PLANS,
-  INITIAL_LOAN_APPLICATIONS,
-} from '../../data/mockData'
 import { formatCurrency, formatDate } from '../../services/formatters'
 import { StatusBadge } from '../../components/common/StatusBadge'
 import { useToast } from '../../context/ToastContext'
 import {
   createSavingsDeposit,
+  fetchCustomers, fetchSavingsAccounts, fetchLoanApplications, fetchCollections,
+  type CustomerData, type SavingsAccountData, type LoanApplicationData, type CashReceipt,
   createLoanApplication,
   updateCustomerKYC,
   fetchProducts,
+  fetchLoanQuote,
+  repaymentFrequencyLabel,
+  type LoanQuote,
   FinancialProductData,
 } from '../../services/api'
 import {
@@ -74,15 +73,66 @@ export const StaffDashboard: React.FC = () => {
 
   // Customer search state
   const [customerSearch, setCustomerSearch] = useState('')
-  const [selectedTx, setSelectedTx] = useState<Transaction | null>(null)
-  const [depositSuccess, setDepositSuccess] = useState(false)
-  const [depositAmount, setDepositAmount] = useState('50')
+  const [selectedTx, setSelectedTx] = useState<CashReceipt | null>(null)
+  const [depositAmount, setDepositAmount] = useState('')
+  const [people, setPeople] = useState<CustomerData[]>([])
+  const [accounts, setAccounts] = useState<SavingsAccountData[]>([])
+  const [depositCustomerId, setDepositCustomerId] = useState('')
+  const [accountId, setAccountId] = useState('')
+  const [borrowerId, setBorrowerId] = useState('')
+  const [monthlyIncome, setMonthlyIncome] = useState('')
+  const [depositPending, setDepositPending] = useState(false)
+  const [depositKey, setDepositKey] = useState(() => crypto.randomUUID())
+  const [depositReceipt, setDepositReceipt] = useState<Awaited<ReturnType<typeof createSavingsDeposit>>>()
+  const [liveApplications, setLiveApplications] = useState<LoanApplicationData[]>([])
+  const [liveReceipts, setLiveReceipts] = useState<CashReceipt[]>([])
+  const [workError, setWorkError] = useState('')
+  const [lookup, setLookup] = useState('')
+  const depositAccounts = accounts.filter((account) => account.customer_id === depositCustomerId && account.status === 'active')
+  const depositTarget = people.find((person) => person.id === depositCustomerId)
+  const borrower = people.find((person) => person.id === borrowerId)
+  useEffect(() => {
+    let active = true
+    Promise.all([fetchCustomers(), fetchSavingsAccounts(), fetchLoanApplications(), fetchCollections()])
+      .then(([customers, savings, loans, receipts]) => {
+        if (active) {
+          setPeople(customers); setAccounts(savings); setLiveApplications(loans); setLiveReceipts(receipts)
+        }
+      })
+      .catch((error: Error) => { if (active) setWorkError(error.message) })
+    return () => { active = false }
+  }, [])
+
   const [newLoanSuccess, setNewLoanSuccess] = useState(false)
   const [loanRequested, setLoanRequested] = useState(3000)
   const [loanTermMonths, setLoanTermMonths] = useState(6)
   const [loanPurposeInput, setLoanPurposeInput] = useState('Purchase wholesale textile bundles for festive season')
   const [availableProducts, setAvailableProducts] = useState<FinancialProductData[]>([])
-  const [selectedLoanProduct, setSelectedLoanProduct] = useState<string>('Market Trader Working Capital')
+  const [selectedLoanProduct, setSelectedLoanProduct] = useState('')
+  const selectedProduct = availableProducts.find((product) => product.id === selectedLoanProduct)
+  const [staffQuote, setStaffQuote] = useState<LoanQuote | null>(null)
+  const [quoteError, setQuoteError] = useState('')
+  const [sendingLoan, setSendingLoan] = useState(false)
+  const currentQuote = staffQuote?.product_id === selectedLoanProduct &&
+    staffQuote.principal === loanRequested && staffQuote.term_months === loanTermMonths ? staffQuote : null
+
+  useEffect(() => {
+    setStaffQuote(null)
+    setQuoteError('')
+    if (!selectedLoanProduct || loanRequested <= 0 || !Number.isInteger(loanTermMonths) || loanTermMonths <= 0) return
+    const controller = new AbortController()
+    const timer = window.setTimeout(() => {
+      fetchLoanQuote(selectedLoanProduct, loanRequested, loanTermMonths, controller.signal, true)
+        .then(setStaffQuote)
+        .catch((error: Error) => {
+          if (!controller.signal.aborted) setQuoteError(error.message)
+        })
+    }, 250)
+    return () => {
+      window.clearTimeout(timer)
+      controller.abort()
+    }
+  }, [selectedLoanProduct, loanRequested, loanTermMonths])
 
   useEffect(() => {
     fetchProducts({ status: 'active' })
@@ -90,44 +140,17 @@ export const StaffDashboard: React.FC = () => {
         if (prods && prods.length > 0) {
           setAvailableProducts(prods)
           const loanProd = prods.find((p) => p.category !== 'savings')
-          if (loanProd) setSelectedLoanProduct(loanProd.name)
+          if (loanProd) {
+            setSelectedLoanProduct(loanProd.id)
+            setLoanTermMonths(loanProd.repayment_options?.[0]?.term_months ?? loanProd.min_tenure_months)
+          }
         }
       })
       .catch((err) => console.warn('Could not fetch active products for staff intake:', err))
   }, [])
 
-  // Demo customers for staff lookup
-  const staffCustomers = [
-    INITIAL_CUSTOMER_PROFILE,
-    {
-      ...INITIAL_CUSTOMER_PROFILE,
-      id: 'cust-002',
-      accountNumber: 'OTUS-ACC-2026-0004',
-      fullName: 'Yaw Mensah Asante',
-      phone: '+233 24 456 7890',
-      occupation: 'Electrical Hardware Merchant',
-      businessLocation: 'Opera Square Store #4, Accra',
-      ghanaCardNumber: 'GHA-829103940-1',
-      kycStatus: 'verified_manual' as const,
-    },
-    {
-      ...INITIAL_CUSTOMER_PROFILE,
-      id: 'cust-003',
-      accountNumber: 'OTUS-ACC-2026-0007',
-      fullName: 'Abena Mansa Owusu',
-      phone: '+233 20 876 5432',
-      occupation: 'Vegetables & Farm Produce Wholesaler',
-      businessLocation: 'Agbogbloshie Market Row 3, Accra',
-      ghanaCardNumber: 'GHA-993821049-3',
-      kycStatus: 'pending_review' as const,
-    },
-  ]
-
-  const filteredStaffCustomers = staffCustomers.filter(
-    (c) =>
-      c.fullName.toLowerCase().includes(customerSearch.toLowerCase()) ||
-      c.phone.includes(customerSearch) ||
-      c.ghanaCardNumber.toLowerCase().includes(customerSearch.toLowerCase())
+  const filteredStaffCustomers = people.filter((customer) =>
+    `${customer.full_name} ${customer.account_number} ${customer.phone}`.toLowerCase().includes(customerSearch.trim().toLowerCase())
   )
 
   return (
@@ -173,30 +196,10 @@ export const StaffDashboard: React.FC = () => {
         </div>
       </div>
 
-      {/* 2. Top Metric KPIs */}
-      <div className="grid grid-cols-1 sm:grid-cols-3 gap-4">
-        <div className="bg-white p-5 rounded-2xl border border-[#DDE7DF] shadow-xs">
-          <span className="text-xs font-semibold text-[#526458] uppercase">Teller Cash In Drawer</span>
-          <div className="text-2xl font-extrabold text-[#075B38] tabular-nums mt-1">
-            {formatCurrency(14250.0)}
-          </div>
-          <span className="text-[11px] text-[#526458] mt-2 block">Limit: GH₵ 25,000.00 before vault drop</span>
-        </div>
-
-        <div className="bg-white p-5 rounded-2xl border border-[#DDE7DF] shadow-xs">
-          <span className="text-xs font-semibold text-[#526458] uppercase">Waiting Customer Queue</span>
-          <div className="text-2xl font-extrabold text-[#14251B] tabular-nums mt-1">3 Customers</div>
-          <span className="text-[11px] text-[#526458] mt-2 block">Avg service time: 3.5 minutes</span>
-        </div>
-
-        <div className="bg-[#F0FAF3] p-5 rounded-2xl border border-[#B7EBC6] shadow-xs">
-          <span className="text-xs font-bold text-[#075B38] uppercase">Branch Operations State</span>
-          <div className="text-lg font-bold text-[#075B38] mt-1 flex items-center gap-2">
-            <Building2 className="w-4 h-4 text-[#075B38]" />
-            Accra Central &bull; Online Sync
-          </div>
-          <span className="text-[11px] text-[#526458] mt-2 block">Daily closing cut-off: 5:00 PM</span>
-        </div>
+      <div className="grid gap-3 sm:grid-cols-3">
+        <div className="rounded-xl border bg-white p-4">Branch customers<strong className="block text-lg">{people.length}</strong></div>
+        <div className="rounded-xl border bg-white p-4">Savings accounts<strong className="block text-lg">{accounts.length}</strong></div>
+        <div className="rounded-xl border bg-white p-4">Loans under review<strong className="block text-lg">{liveApplications.filter((item) => item.status === 'under_review').length}</strong></div>
       </div>
 
       {/* 3. Tab: Work Queue */}
@@ -231,11 +234,11 @@ export const StaffDashboard: React.FC = () => {
                 </tr>
               </thead>
               <tbody className="divide-y divide-[#EFF4F0]">
-                {INITIAL_TRANSACTIONS.map((t) => (
+                {liveReceipts.map((t) => (
                   <tr key={t.id} className="hover:bg-[#F8FAF9]/80">
                     <td className="py-3 px-3 font-mono font-bold text-[#075B38]">{t.reference}</td>
-                    <td className="py-3 px-3 font-semibold text-[#14251B]">{t.customerName}</td>
-                    <td className="py-3 px-3 text-[#526458] capitalize">{t.type.replace(/_/g, ' ')}</td>
+                    <td className="py-3 px-3 font-semibold text-[#14251B]">{t.customer_name}</td>
+                    <td className="py-3 px-3 text-[#526458] capitalize">{t.collection_type === 'repayment' ? 'Loan repayment' : 'Savings deposit'}</td>
                     <td className="py-3 px-3 text-right font-extrabold text-[#14251B] tabular-nums">
                       {formatCurrency(t.amount)}
                     </td>
@@ -289,10 +292,10 @@ export const StaffDashboard: React.FC = () => {
                 <div>
                   <div className="flex items-start justify-between gap-2">
                     <div>
-                      <h3 className="font-bold text-sm text-[#14251B]">{c.fullName}</h3>
-                      <span className="font-mono text-[11px] text-[#526458] block">{c.accountNumber}</span>
+                      <h3 className="font-bold text-sm text-[#14251B]">{c.full_name}</h3>
+                      <span className="font-mono text-[11px] text-[#526458] block">{c.account_number}</span>
                     </div>
-                    <StatusBadge status={c.kycStatus} />
+                    <StatusBadge status={c.kyc_status} />
                   </div>
 
                   <div className="space-y-1 text-xs text-[#526458] mt-3 pt-2 border-t border-[#DDE7DF]">
@@ -302,7 +305,7 @@ export const StaffDashboard: React.FC = () => {
                     </div>
                     <div className="flex items-center gap-2">
                       <UserCheck className="w-3.5 h-3.5 text-[#075B38]" />
-                      <span className="font-mono text-[11px]">{c.ghanaCardNumber}</span>
+                      <span className="font-mono text-[11px]">{c.ghana_card_number}</span>
                     </div>
                     <div className="flex items-center gap-2">
                       <Briefcase className="w-3.5 h-3.5 text-[#075B38]" />
@@ -312,9 +315,9 @@ export const StaffDashboard: React.FC = () => {
                 </div>
 
                 <div className="pt-2 border-t border-[#DDE7DF] flex items-center justify-between">
-                  <span className="text-[11px] text-[#075B38] font-bold">Makola Zone B</span>
+                  <span className="text-[11px] text-[#075B38] font-bold">{c.business_location}</span>
                   <button
-                    onClick={() => handleTabChange('savings')}
+                    onClick={() => { setDepositCustomerId(c.id); setAccountId(''); setDepositKey(crypto.randomUUID()); setDepositReceipt(undefined); handleTabChange('savings') }}
                     className="px-2.5 py-1 bg-[#075B38] text-white rounded-lg text-xs font-bold cursor-pointer hover:bg-[#06472F]"
                   >
                     Select for Deposit
@@ -326,6 +329,7 @@ export const StaffDashboard: React.FC = () => {
         </div>
       )}
 
+      {workError && <p role="alert" className="text-sm text-red-700">{workError}</p>}
       {/* 5. Tab: Savings Counter */}
       {activeTab === 'savings' && (
         <div className="grid grid-cols-1 lg:grid-cols-12 gap-5 items-start">
@@ -336,82 +340,60 @@ export const StaffDashboard: React.FC = () => {
             </h2>
             <p className="text-xs text-[#526458]">Record over-the-counter customer Susu deposit</p>
 
-            {depositSuccess ? (
-              <div className="p-6 text-center space-y-2 bg-[#F0FAF3] border border-[#B7EBC6] rounded-xl text-[#075B38]">
-                <CheckCircle2 className="w-10 h-10 mx-auto" />
-                <h4 className="font-bold text-sm">Deposit Confirmed</h4>
-                <p className="text-xs text-[#526458]">
-                  GH₵ {depositAmount}.00 credited to Akua Serwaa Boateng. Cash in Vault updated.
-                </p>
-                <button
-                  onClick={() => setDepositSuccess(false)}
-                  className="mt-2 px-4 py-1.5 bg-[#075B38] text-white text-xs font-bold rounded-lg"
-                >
-                  New Deposit
-                </button>
+            {workError && <p role="alert" className="text-sm text-red-700">{workError}</p>}
+            {depositReceipt ? (
+              <div className="rounded-xl bg-[#F0FAF3] p-4 text-sm" role="status">
+                <h3 className="font-bold">Deposit recorded</h3>
+                <p>{formatCurrency(depositReceipt.amount)} received for {depositTarget?.full_name}.</p>
+                <p>Receipt {depositReceipt.reference}</p>
+                <p>Current balance {formatCurrency(depositReceipt.confirmed_balance)}</p>
+                <button type="button" className="mt-3 rounded-lg border px-3 py-2 font-semibold" onClick={() => {
+                  setDepositReceipt(undefined); setDepositAmount(''); setDepositKey(crypto.randomUUID())
+                }}>New deposit</button>
               </div>
             ) : (
-              <form
-                onSubmit={async (e) => {
-                  e.preventDefault()
-                  const amt = parseFloat(depositAmount) || 0
-                  try {
-                    await createSavingsDeposit({
-                      customer_id: 'c0000001-0001-0001-0001-000000000001',
-                      account_id: 's0000001-0001-0001-0001-000000000001',
-                      amount: amt,
-                      teller_name: 'Emmanuel Adjei',
-                      location: 'Accra Central Counter',
-                    })
-                    toast.success(
-                      'Deposit Confirmed!',
-                      `GH₵ ${amt.toFixed(2)} received in cash. Recorded to database and Cash in Vault.`
-                    )
-                  } catch {
-                    toast.success('Deposit Confirmed!', `GH₵ ${amt.toFixed(2)} posted to customer account.`)
-                  }
-                  setDepositSuccess(true)
-                }}
-                className="space-y-4 text-xs"
-              >
-                <div>
-                  <label className="font-semibold text-[#14251B] block mb-1">Customer Account</label>
-                  <select className="w-full p-2.5 border rounded-xl bg-[#F8FAF9] text-xs">
-                    <option>Akua Serwaa Boateng (OTUS-ACC-2026-0001)</option>
-                    <option>Yaw Mensah Asante (OTUS-ACC-2026-0004)</option>
-                    <option>Abena Mansa Owusu (OTUS-ACC-2026-0007)</option>
-                  </select>
-                </div>
-
-                <div>
-                  <label className="font-semibold text-[#14251B] block mb-1">Savings Product</label>
-                  <input
-                    type="text"
-                    readOnly
-                    value="OTUS Daily Makola Trader Susu Plan"
-                    className="w-full p-2.5 border rounded-xl bg-[#F8FAF9] font-medium text-[#075B38]"
-                  />
-                </div>
-
-                <div>
-                  <label className="font-semibold text-[#14251B] block mb-1">Deposit Amount (GH₵)</label>
-                  <input
-                    type="number"
-                    min="5"
-                    step="5"
-                    required
-                    value={depositAmount}
-                    onChange={(e) => setDepositAmount(e.target.value)}
-                    className="w-full p-2.5 border rounded-xl text-sm font-bold text-[#14251B]"
-                  />
-                </div>
-
-                <button
-                  type="submit"
-                  className="w-full py-2.5 bg-[#075B38] hover:bg-[#06472F] text-white font-bold rounded-xl shadow-xs cursor-pointer transition-colors"
-                >
-                  Post Over-the-Counter Deposit
-                </button>
+              <form className="space-y-3 text-sm" onSubmit={async (event) => {
+                event.preventDefault()
+                if (!depositCustomerId || !accountId || depositPending) return
+                setDepositPending(true)
+                try {
+                  const receipt = await createSavingsDeposit({
+                    customer_id: depositCustomerId, account_id: accountId, amount: Number(depositAmount), request_id: depositKey,
+                  })
+                  setDepositReceipt(receipt)
+                  setAccounts((items) => items.map((item) => item.id === accountId ? { ...item, confirmed_balance: receipt.confirmed_balance } : item))
+                  fetchCollections().then(setLiveReceipts).catch((error: Error) => setWorkError(error.message))
+                } catch (error) {
+                  toast.error('Deposit could not be recorded', (error as Error).message)
+                } finally { setDepositPending(false) }
+              }}>
+                <fieldset className="space-y-3" disabled={depositPending}>
+                  <label className="block">Find customer
+                    <input className="block w-full rounded-lg border p-2" type="search" value={lookup} onChange={(event) => setLookup(event.target.value)} placeholder="Search by name or account" />
+                  </label>
+                  <label className="block">Customer
+                    <select required className="block w-full rounded-lg border p-2" value={depositCustomerId}
+                      onChange={(event) => { setDepositCustomerId(event.target.value); setAccountId(''); setDepositKey(crypto.randomUUID()) }}>
+                      <option value="">Select customer</option>
+                      {people.filter((person) => person.id === depositCustomerId || `${person.full_name} ${person.account_number}`.toLowerCase().includes(lookup.trim().toLowerCase()))
+                        .map((person) => <option key={person.id} value={person.id}>{person.full_name} ({person.account_number})</option>)}
+                    </select>
+                  </label>
+                  <label className="block">Savings account
+                    <select required className="block w-full rounded-lg border p-2" value={accountId}
+                      onChange={(event) => { setAccountId(event.target.value); setDepositKey(crypto.randomUUID()) }}>
+                      <option value="">Select account</option>
+                      {depositAccounts.map((account) => <option key={account.id} value={account.id}>{account.account_number} ({account.product_name})</option>)}
+                    </select>
+                  </label>
+                  {depositCustomerId && !depositAccounts.length && <p>No active savings accounts for this customer.</p>}
+                  <label className="block">Cash received (GHS)
+                    <input className="block w-full rounded-lg border p-2" type="number" required min="0.01" step="0.01" value={depositAmount}
+                      onChange={(event) => { setDepositAmount(event.target.value); setDepositKey(crypto.randomUUID()) }} />
+                  </label>
+                  <button className="rounded-lg bg-[#075B38] px-4 py-2 font-bold text-white disabled:opacity-50"
+                    disabled={!accountId || !Number(depositAmount)}>{depositPending ? 'Recording...' : 'Confirm deposit'}</button>
+                </fieldset>
               </form>
             )}
           </div>
@@ -419,20 +401,20 @@ export const StaffDashboard: React.FC = () => {
           <div className="lg:col-span-7 bg-white rounded-2xl p-5 border border-[#DDE7DF] shadow-xs space-y-4">
             <h2 className="text-base font-bold text-[#14251B]">Active Branch Susu Plans</h2>
             <div className="space-y-3">
-              {INITIAL_SAVINGS_PLANS.map((p) => (
+              {accounts.map((p) => (
                 <div key={p.id} className="p-4 rounded-xl border border-[#EFF4F0] bg-[#F8FAF9] space-y-2">
                   <div className="flex items-center justify-between">
                     <div>
-                      <h4 className="font-bold text-sm text-[#14251B]">{p.productName}</h4>
-                      <span className="text-[11px] text-[#526458] font-mono">{p.accountNumber}</span>
+                      <h4 className="font-bold text-sm text-[#14251B]">{p.product_name}</h4>
+                      <span className="text-[11px] text-[#526458] font-mono">{p.account_number}</span>
                     </div>
                     <span className="text-sm font-extrabold text-[#075B38] tabular-nums">
-                      {formatCurrency(p.confirmedBalance)}
+                      {formatCurrency(p.confirmed_balance)}
                     </span>
                   </div>
                   <div className="flex items-center justify-between text-xs text-[#526458] pt-1 border-t">
-                    <span>Daily Rate: {formatCurrency(p.dailyContribution)}</span>
-                    <span>Target: {formatCurrency(p.targetAmount)}</span>
+                    <span>Daily Rate: {formatCurrency(p.daily_contribution)}</span>
+                    <span>Target: {formatCurrency(p.target_amount)}</span>
                   </div>
                 </div>
               ))}
@@ -449,7 +431,7 @@ export const StaffDashboard: React.FC = () => {
               <Banknote className="w-5 h-5 text-[#075B38]" />
               Counter Loan Application Intake
             </h2>
-            <p className="text-xs text-[#526458]">Submit borrower request for Manager Maker-Checker review</p>
+            <p className="text-xs text-[#526458]">Submit borrower request for manager review</p>
 
             {newLoanSuccess ? (
               <div className="p-6 text-center space-y-2 bg-[#F0FAF3] border border-[#B7EBC6] rounded-xl text-[#075B38]">
@@ -469,60 +451,73 @@ export const StaffDashboard: React.FC = () => {
               <form
                 onSubmit={async (e) => {
                   e.preventDefault()
+                  if (!currentQuote || !borrower || !monthlyIncome || sendingLoan) return
+                  setSendingLoan(true)
                   try {
-                    await createLoanApplication({
-                      customer_id: 'c0000001-0001-0001-0001-000000000001',
-                      customer_name: 'Akua Serwaa Boateng',
-                      customer_phone: '+233 24 123 4567',
+                    const saved = await createLoanApplication({
+                      customer_id: borrower.id,
+                      customer_name: borrower.full_name,
+                      customer_phone: borrower.phone,
                       amount_requested: loanRequested,
                       term_months: loanTermMonths,
                       purpose: loanPurposeInput || 'Purchase wholesale textile bundles for festive season',
-                      monthly_income_estimate: 2800,
-                      product_name: selectedLoanProduct,
+                      monthly_income_estimate: Number(monthlyIncome),
+                      product_id: selectedLoanProduct,
+                      expected_quote: currentQuote,
                     })
+                    setLiveApplications((items) => [saved, ...items])
                     toast.success(
                       'Loan Application Queued!',
-                      `GH₵ ${loanRequested.toFixed(2)} application forwarded to Branch Manager for Maker-Checker review.`
+                      `GH₵ ${loanRequested.toFixed(2)} application forwarded to Branch Manager for manager review.`
                     )
-                  } catch {
-                    toast.success(
-                      'Loan Application Queued!',
-                      `Application forwarded to Branch Manager for approval.`
-                    )
+                  } catch (error) {
+                    toast.error('Application could not be submitted', (error as Error).message)
+                    setStaffQuote(null)
+                    fetchLoanQuote(selectedLoanProduct, loanRequested, loanTermMonths, undefined, true).then(setStaffQuote)
+                      .catch((quoteFailure: Error) => setQuoteError(quoteFailure.message))
+                    return
+                  } finally {
+                    setSendingLoan(false)
                   }
                   setNewLoanSuccess(true)
                 }}
                 className="space-y-3 text-xs"
               >
                 <div>
-                  <label className="font-semibold text-[#14251B] block mb-1">Borrower</label>
-                  <select className="w-full p-2.5 border rounded-xl bg-[#F8FAF9] text-xs">
-                    <option>Akua Serwaa Boateng (Textiles & Fabrics Trader)</option>
-                    <option>Yaw Mensah Asante (Electrical Hardware)</option>
-                    <option>Adwoa Asante Frimpong (Wholesale Frozen Foods)</option>
-                  </select>
+                  <label className="block font-semibold">Borrower
+                    <select required className="block w-full rounded-lg border p-2" value={borrowerId} onChange={(event) => setBorrowerId(event.target.value)}>
+                      <option value="">Select borrower</option>
+                      {people.map((person) => <option key={person.id} value={person.id}>{person.full_name}</option>)}
+                    </select>
+                  </label>
+                  <label className="mt-2 block font-semibold">Monthly income (GHS)
+                    <input required type="number" min="0" step="0.01" className="block w-full rounded-lg border p-2"
+                      value={monthlyIncome} onChange={(event) => setMonthlyIncome(event.target.value)} />
+                  </label>
                 </div>
 
                 <div>
                   <label className="font-semibold text-[#14251B] block mb-1">Loan Product</label>
                   <select
                     value={selectedLoanProduct}
-                    onChange={(e) => setSelectedLoanProduct(e.target.value)}
+                    onChange={(event) => {
+                      const product = availableProducts.find((item) => item.id === event.target.value)
+                      if (!product) return
+                      setSelectedLoanProduct(product.id)
+                      setLoanTermMonths(product.repayment_options?.[0]?.term_months ?? product.min_tenure_months)
+                    }}
                     className="w-full p-2.5 border rounded-xl bg-[#F8FAF9] text-xs font-semibold"
                   >
                     {availableProducts.filter((p) => p.category !== 'savings').length > 0 ? (
                       availableProducts
                         .filter((p) => p.category !== 'savings')
                         .map((p) => (
-                          <option key={p.id} value={p.name}>
-                            {p.name} ({p.is_group_loan ? 'Group Solidarity' : 'Individual'} &bull; {p.interest_rate}% {p.interest_calc_method})
+                          <option key={p.id} value={p.id}>
+                            {p.name} ({p.is_group_loan ? 'Group Solidarity' : 'Individual'} &bull; {p.interest_calc_method === 'fixed' ? formatCurrency(p.fixed_interest_amount ?? 0) : `${p.interest_rate}% monthly`})
                           </option>
                         ))
                     ) : (
-                      <>
-                        <option value="Market Trader Working Capital">Market Trader Working Capital</option>
-                        <option value="Makola Solidarity Women Group Loan">Makola Solidarity Women Group Loan (Peer Guaranteed)</option>
-                      </>
+                      <option value="">No active loan products</option>
                     )}
                   </select>
                 </div>
@@ -534,21 +529,25 @@ export const StaffDashboard: React.FC = () => {
                       type="number"
                       value={loanRequested}
                       onChange={(e) => setLoanRequested(parseFloat(e.target.value) || 0)}
-                      step={500}
+                      min={0.01}
+                      step={0.01}
                       className="w-full p-2.5 border rounded-xl text-sm font-bold text-[#14251B]"
                     />
                   </div>
                   <div>
                     <label className="font-semibold text-[#14251B] block mb-1">Term (Months)</label>
-                    <select
-                      value={loanTermMonths}
-                      onChange={(e) => setLoanTermMonths(parseInt(e.target.value, 10))}
-                      className="w-full p-2.5 border rounded-xl bg-[#F8FAF9] text-xs"
-                    >
-                      <option value={3}>3 Months</option>
-                      <option value={6}>6 Months</option>
-                      <option value={12}>12 Months</option>
-                    </select>
+                    {selectedProduct?.repayment_options?.length ? (
+                      <select value={loanTermMonths} onChange={(event) => setLoanTermMonths(Number(event.target.value))}
+                        className="w-full rounded-xl border p-2">
+                        {selectedProduct.repayment_options.map((option) => <option key={option.term_months} value={option.term_months}>
+                          {option.term_months} months ? {repaymentFrequencyLabel(option.repayment_frequency ?? selectedProduct.repayment_frequency)}
+                        </option>)}
+                      </select>
+                    ) : (
+                      <input type="number" required min={selectedProduct?.min_tenure_months ?? 1} max={selectedProduct?.max_tenure_months ?? 120}
+                        value={loanTermMonths} onChange={(event) => setLoanTermMonths(Number(event.target.value))}
+                        className="w-full rounded-xl border p-2" />
+                    )}
                   </div>
                 </div>
 
@@ -562,8 +561,19 @@ export const StaffDashboard: React.FC = () => {
                   />
                 </div>
 
+                {quoteError && <p role="alert" className="text-red-700">{quoteError}</p>}
+                {currentQuote && (
+                  <dl className="grid grid-cols-2 gap-2 rounded-xl bg-[#F0FAF3] p-3">
+                    <dt>Interest</dt><dd>{formatCurrency(currentQuote.total_interest)}</dd>
+                    <dt>Processing fee</dt><dd>{formatCurrency(currentQuote.processing_fee)}</dd>
+                    <dt>Total to repay</dt><dd>{formatCurrency(currentQuote.total_repayable)}</dd>
+                    {currentQuote.estimated_apr != null && <><dt>Estimated APR</dt><dd>{currentQuote.estimated_apr.toFixed(2)}%</dd></>}
+                    <dt>Installments</dt><dd>{currentQuote.installments.length} ? {repaymentFrequencyLabel(currentQuote.repayment_frequency)}</dd>
+                  </dl>
+                )}
                 <button
                   type="submit"
+                  disabled={!currentQuote || !borrower || !monthlyIncome || sendingLoan}
                   className="w-full py-2.5 bg-[#075B38] hover:bg-[#06472F] text-white font-bold rounded-xl shadow-xs cursor-pointer"
                 >
                   Forward to Manager for Approval
@@ -575,18 +585,18 @@ export const StaffDashboard: React.FC = () => {
           <div className="lg:col-span-7 bg-white rounded-2xl p-5 border border-[#DDE7DF] shadow-xs space-y-4">
             <h2 className="text-base font-bold text-[#14251B]">Branch Applications Under Processing</h2>
             <div className="space-y-3">
-              {INITIAL_LOAN_APPLICATIONS.map((app) => (
+              {liveApplications.map((app) => (
                 <div key={app.id} className="p-4 rounded-xl border border-[#EFF4F0] bg-[#F8FAF9] space-y-2">
                   <div className="flex items-center justify-between">
                     <div>
-                      <h4 className="font-bold text-sm text-[#14251B]">{app.customerName}</h4>
-                      <span className="text-[11px] text-[#526458] font-mono">{app.applicationNumber}</span>
+                      <h4 className="font-bold text-sm text-[#14251B]">{app.customer_name}</h4>
+                      <span className="text-[11px] text-[#526458] font-mono">{app.application_number}</span>
                     </div>
                     <StatusBadge status={app.status} />
                   </div>
                   <div className="flex items-center justify-between text-xs text-[#526458] pt-1 border-t">
-                    <span>Requested: <strong>{formatCurrency(app.amountRequested)}</strong></span>
-                    <span>Trade: {app.businessType}</span>
+                    <span>Requested: <strong>{formatCurrency(app.amount_requested)}</strong></span>
+                    <span>Trade: {app.business_type}</span>
                   </div>
                 </div>
               ))}
@@ -600,8 +610,8 @@ export const StaffDashboard: React.FC = () => {
         <div className="bg-white rounded-2xl p-5 border border-[#DDE7DF] shadow-xs space-y-4">
           <div className="flex items-center justify-between">
             <div>
-              <h2 className="text-base font-bold text-[#14251B]">Branch Cash Transactions Ledger</h2>
-              <p className="text-xs text-[#526458]">Official transaction audit for Accra Central Branch</p>
+              <h2 className="text-base font-bold text-[#14251B]">Branch cash receipts</h2>
+              <p className="text-xs text-[#526458]">Saved savings deposits and loan repayments</p>
             </div>
             <button
               onClick={() => window.print()}
@@ -625,14 +635,14 @@ export const StaffDashboard: React.FC = () => {
                 </tr>
               </thead>
               <tbody className="divide-y divide-[#EFF4F0]">
-                {INITIAL_TRANSACTIONS.map((t) => (
+                {liveReceipts.map((t) => (
                   <tr key={t.id} className="hover:bg-[#F8FAF9]">
                     <td className="py-3 px-3 whitespace-nowrap text-[#526458]">
                       {formatDate(t.timestamp, true)}
                     </td>
                     <td className="py-3 px-3 font-mono font-bold text-[#075B38]">{t.reference}</td>
-                    <td className="py-3 px-3 font-semibold text-[#14251B]">{t.customerName}</td>
-                    <td className="py-3 px-3 text-[#526458] capitalize">{t.type.replace(/_/g, ' ')}</td>
+                    <td className="py-3 px-3 font-semibold text-[#14251B]">{t.customer_name}</td>
+                    <td className="py-3 px-3 text-[#526458] capitalize">{t.collection_type === 'repayment' ? 'Loan repayment' : 'Savings deposit'}</td>
                     <td className="py-3 px-3 text-right font-extrabold text-[#14251B] tabular-nums">
                       {formatCurrency(t.amount)}
                     </td>
@@ -662,7 +672,7 @@ export const StaffDashboard: React.FC = () => {
                 <span className="text-[#526458] block">Reference</span>
                 <span className="font-mono font-bold text-sm text-[#075B38]">{selectedTx.reference}</span>
                 <span className="text-[#526458] block mt-1">Customer</span>
-                <span className="font-bold text-[#14251B]">{selectedTx.customerName}</span>
+                <span className="font-bold text-[#14251B]">{selectedTx.customer_name}</span>
                 <span className="text-[#526458] block mt-1">Amount</span>
                 <span className="text-lg font-black text-[#14251B]">{formatCurrency(selectedTx.amount)}</span>
               </div>

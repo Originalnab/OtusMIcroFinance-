@@ -1,3 +1,5 @@
+import { LoanCalculator } from './pages/customer/LoanCalculator'
+import { LoanAssignments } from './pages/manager/LoanAssignments'
 import React from 'react'
 import { BrowserRouter, Routes, Route, Navigate } from 'react-router-dom'
 import { AuthProvider } from './context/AuthContext'
@@ -45,6 +47,7 @@ export default function App() {
           <Routes>
           {/* Public Authentication & Welcome Routes */}
           <Route path="/" element={<LoginPage />} />
+          <Route path="/loan-calculator" element={<LoanCalculator />} />
           <Route path="/login" element={<LoginPage />} />
           <Route path="/welcome" element={<WelcomePage />} />
           <Route path="/register" element={<RegisterPage />} />
@@ -56,6 +59,7 @@ export default function App() {
             <Route path="/customer/dashboard" element={<CustomerDashboard />} />
             <Route path="/customer/kyc" element={<CustomerKYC />} />
             <Route path="/customer/savings" element={<CustomerSavings />} />
+            <Route path="/customer/loan-calculator" element={<LoanCalculator workspace />} />
             <Route path="/customer/loans" element={<CustomerLoans />} />
             <Route path="/customer/transactions" element={<CustomerTransactions />} />
             <Route path="/customer/profile" element={<CustomerProfile />} />
@@ -76,6 +80,8 @@ export default function App() {
 
             {/* Manager Routes */}
             <Route path="/manager/dashboard" element={<ManagerDashboard />} />
+            <Route path="/manager/assignments" element={<LoanAssignments />} />
+            <Route path="/admin/assignments" element={<LoanAssignments />} />
             <Route path="/manager/products" element={<ManagerDashboard />} />
             <Route path="/manager/loans" element={<ManagerDashboard />} />
             <Route path="/manager/collections" element={<ManagerDashboard />} />

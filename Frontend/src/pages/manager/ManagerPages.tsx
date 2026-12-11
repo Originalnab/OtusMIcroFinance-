@@ -1,17 +1,18 @@
 import React, { useState, useEffect } from 'react'
-import { useLocation, useNavigate } from 'react-router-dom'
-import {
-  INITIAL_LOAN_APPLICATIONS,
-  INITIAL_COLLECTIONS,
-  INITIAL_AUDIT_EVENTS,
-} from '../../data/mockData'
+import { Link, useLocation, useNavigate } from 'react-router-dom'
 import { formatCurrency, formatDate } from '../../services/formatters'
 import { StatusBadge } from '../../components/common/StatusBadge'
 import { useToast } from '../../context/ToastContext'
 import {
   reviewLoanApplication,
+  disburseLoan,
+  type LoanOffer,
+  type LoanApplicationData,
   reconcileManagerBatch,
+  fetchCollections, fetchLoans, fetchSavingsAccounts, type CashReceipt,
   fetchLoanApplications,
+  fetchLoanCollectionsReport,
+  type LoanCollectionsReport,
   fetchProducts,
   createProduct,
   updateProduct,
@@ -19,6 +20,12 @@ import {
   deleteProduct,
   FinancialProductData,
   FinancialProductCreatePayload,
+  type LoanQuote,
+  previewLoanOptions,
+  repaymentFrequencies,
+  repaymentFrequencyLabel,
+  type RepaymentFrequency,
+  type RepaymentOption,
 } from '../../services/api'
 import {
   Building2,
@@ -56,14 +63,14 @@ import {
 } from 'lucide-react'
 import { LoanApplication } from '../../types'
 
-export const ManagerDashboard: React.FC = () => {
+export const ManagerDashboard: React.FC<{ productsOnly?: boolean }> = ({ productsOnly = false }) => {
   const toast = useToast()
   const location = useLocation()
   const navigate = useNavigate()
 
   // Derive active view from pathname: /manager/dashboard, /manager/products, /manager/loans, /manager/collections, /manager/reports
   const getViewFromPath = (path: string): 'overview' | 'products' | 'loans' | 'collections' | 'reports' => {
-    if (path.includes('/manager/products')) return 'products'
+    if (productsOnly || path.includes('/manager/products')) return 'products'
     if (path.includes('/manager/loans')) return 'loans'
     if (path.includes('/manager/collections')) return 'collections'
     if (path.includes('/manager/reports')) return 'reports'
@@ -76,7 +83,7 @@ export const ManagerDashboard: React.FC = () => {
 
   useEffect(() => {
     setActiveTab(getViewFromPath(location.pathname))
-  }, [location.pathname])
+  }, [location.pathname, productsOnly])
 
   const handleTabChange = (tab: 'overview' | 'products' | 'loans' | 'collections' | 'reports') => {
     setActiveTab(tab)
@@ -90,11 +97,39 @@ export const ManagerDashboard: React.FC = () => {
     navigate(routeMap[tab])
   }
 
-  const [applications, setApplications] = useState<LoanApplication[]>(INITIAL_LOAN_APPLICATIONS)
+  const [applications, setApplications] = useState<LoanApplication[]>([])
   const [selectedApp, setSelectedApp] = useState<LoanApplication | null>(null)
   const [decisionReason, setDecisionReason] = useState('')
-  const [actionSuccess, setActionSuccess] = useState<string | null>(null)
-  const [batchReconciled, setBatchReconciled] = useState(false)
+  const [disbursementDate, setDisbursementDate] = useState('')
+  const [paymentReference, setPaymentReference] = useState('')
+  const [reviewPending, setReviewPending] = useState(false)
+  const [applicationOffers, setApplicationOffers] = useState<Record<string, LoanOffer>>({})
+  const [cashReceipts, setCashReceipts] = useState<CashReceipt[]>([])
+  const [branchBalances, setBranchBalances] = useState<{ loans: number; savings: number }>()
+  useEffect(() => {
+    if (productsOnly || activeTab !== 'overview') return
+    let active = true
+    Promise.all([fetchLoans(), fetchSavingsAccounts()]).then(([loans, accounts]) => {
+      if (active) setBranchBalances({
+        loans: loans.reduce((sum, loan) => sum + loan.outstanding_balance, 0),
+        savings: accounts.reduce((sum, account) => sum + account.confirmed_balance, 0),
+      })
+    }).catch(() => { if (active) setBranchBalances(undefined) })
+    return () => { active = false }
+  }, [activeTab, productsOnly])
+  const [cashReceived, setCashReceived] = useState('')
+  const [handoverOfficer, setHandoverOfficer] = useState('')
+  const [handoverRequest, setHandoverRequest] = useState(() => crypto.randomUUID())
+  const [handoverBusy, setHandoverBusy] = useState(false)
+  const [handoverError, setHandoverError] = useState('')
+  const [handoverReference, setHandoverReference] = useState('')
+  useEffect(() => {
+    if (productsOnly || (activeTab !== 'collections' && activeTab !== 'overview')) return
+    let active = true
+    fetchCollections().then((items) => { if (active) setCashReceipts(items) })
+      .catch((error: Error) => { if (active) setHandoverError(error.message) })
+    return () => { active = false }
+  }, [activeTab, productsOnly])
 
   // ── Products Catalog State ────────────────────────────────────────────────
   const [products, setProducts] = useState<FinancialProductData[]>([])
@@ -111,10 +146,12 @@ export const ManagerDashboard: React.FC = () => {
     min_amount: number
     max_amount: number
     interest_rate: number
-    interest_calc_method: 'flat' | 'reducing_balance'
+    interest_calc_method: 'flat' | 'reducing_balance' | 'fixed'
+    fixed_interest_amount: number | null
     min_tenure_months: number
     max_tenure_months: number
-    repayment_frequency: 'daily' | 'weekly' | 'biweekly' | 'monthly'
+    repayment_frequency: RepaymentFrequency
+    repayment_options: RepaymentOption[]
     processing_fee_pct: number
     grace_period_days: number
     cycle_days: number
@@ -135,10 +172,12 @@ export const ManagerDashboard: React.FC = () => {
     min_amount: 500,
     max_amount: 15000,
     interest_rate: 3.5,
+    fixed_interest_amount: null,
     interest_calc_method: 'flat',
     min_tenure_months: 1,
     max_tenure_months: 6,
     repayment_frequency: 'monthly',
+    repayment_options: [],
     processing_fee_pct: 2.0,
     grace_period_days: 7,
     cycle_days: 31,
@@ -187,9 +226,11 @@ export const ManagerDashboard: React.FC = () => {
       min_amount: category === 'savings' ? 10 : category === 'group_loan' ? 1000 : 500,
       max_amount: category === 'savings' ? 5000 : category === 'group_loan' ? 30000 : 15000,
       interest_rate: category === 'savings' ? 5.0 : category === 'group_loan' ? 2.9 : 3.5,
+      fixed_interest_amount: null,
       interest_calc_method: 'flat',
       min_tenure_months: 1,
       max_tenure_months: category === 'savings' ? 12 : category === 'group_loan' ? 9 : 6,
+      repayment_options: [],
       repayment_frequency: category === 'savings' ? 'daily' : category === 'group_loan' ? 'weekly' : 'monthly',
       processing_fee_pct: category === 'savings' ? 0.0 : 2.0,
       grace_period_days: category === 'group_loan' ? 14 : category === 'savings' ? 0 : 7,
@@ -217,10 +258,12 @@ export const ManagerDashboard: React.FC = () => {
       min_amount: prod.min_amount,
       max_amount: prod.max_amount,
       interest_rate: prod.interest_rate,
+      fixed_interest_amount: prod.fixed_interest_amount ?? null,
       interest_calc_method: (prod.interest_calc_method as any) || 'flat',
       min_tenure_months: prod.min_tenure_months,
       max_tenure_months: prod.max_tenure_months,
-      repayment_frequency: (prod.repayment_frequency as any) || 'monthly',
+      repayment_frequency: (prod.repayment_frequency as RepaymentFrequency) || 'monthly',
+      repayment_options: prod.repayment_options ?? [],
       processing_fee_pct: prod.processing_fee_pct,
       grace_period_days: prod.grace_period_days,
       cycle_days: prod.cycle_days || 31,
@@ -235,6 +278,35 @@ export const ManagerDashboard: React.FC = () => {
       group_leader_approval: prod.group_leader_approval !== false,
     })
     setIsProductModalOpen(true)
+  }
+
+  const [sampleAmount, setSampleAmount] = useState('')
+  const [preview, setPreview] = useState<{
+    form: typeof prodForm
+    amount: string
+    quotes?: Awaited<ReturnType<typeof previewLoanOptions>>
+    error?: string
+  }>()
+  const visiblePreview = preview?.form === prodForm && preview.amount === sampleAmount ? preview : undefined
+
+  const updateRepaymentOption = (index: number, changes: Partial<RepaymentOption>) => {
+    setProdForm((form) => ({
+      ...form,
+      repayment_options: form.repayment_options.map((option, position) =>
+        position === index ? { ...option, ...changes } : option
+      ),
+    }))
+  }
+
+  const handlePreview = async () => {
+    const amount = sampleAmount || String(prodForm.min_amount)
+    setSampleAmount(amount)
+    try {
+      const quotes = await previewLoanOptions(prodForm, Number(amount))
+      setPreview({ form: prodForm, amount, quotes })
+    } catch (error) {
+      setPreview({ form: prodForm, amount, error: (error as Error).message })
+    }
   }
 
   const handleSaveProduct = async (e: React.FormEvent) => {
@@ -261,13 +333,14 @@ export const ManagerDashboard: React.FC = () => {
       } else {
         await createProduct({
           ...prodForm,
+          status: 'draft',
           is_group_loan: prodForm.category === 'group_loan',
           branch_id: 'b1a2c3d4-0001-0001-0001-000000000001',
           created_by: 'u0000008-m001-m001-m001-000000000001',
         })
         toast.success(
-          'New Product Activated!',
-          `Successfully launched "${prodForm.name}" (${prodForm.code}) for Accra Central branch.`
+          'Product draft saved',
+          `Publish "${prodForm.name}" when its terms are ready.`
         )
       }
       setIsProductModalOpen(false)
@@ -277,9 +350,13 @@ export const ManagerDashboard: React.FC = () => {
     }
   }
 
+  const [changingProduct, setChangingProduct] = useState<string | null>(null)
+
   const handleToggleProductStatus = async (prod: FinancialProductData) => {
+    if (changingProduct) return
+    setChangingProduct(prod.id)
     try {
-      const res = await toggleProductStatus(prod.id)
+      const res = await toggleProductStatus(prod.id, prod.status !== 'active')
       toast.success(
         'Product Status Toggled',
         `"${prod.name}" status switched to ${res.status.toUpperCase()}.`
@@ -289,6 +366,8 @@ export const ManagerDashboard: React.FC = () => {
       )
     } catch (err: any) {
       toast.error('Status Toggle Failed', err?.message || 'Could not toggle status.')
+    } finally {
+      setChangingProduct(null)
     }
   }
 
@@ -304,86 +383,129 @@ export const ManagerDashboard: React.FC = () => {
   }
 
 
+  const [applicationPricing, setApplicationPricing] = useState<Record<string, LoanQuote>>({})
+
   useEffect(() => {
-    fetchLoanApplications()
+    if (productsOnly) return
+    let ignore = false
+    const refresh = () => fetchLoanApplications()
       .then((data) => {
-        if (data && data.length > 0) {
-          const mapped: LoanApplication[] = data.map((d: any) => ({
+        if (!ignore) {
+          const mapped: LoanApplication[] = data.map((d) => ({
             id: d.id,
             applicationNumber: d.application_number || `APP-${d.id.substring(0, 8)}`,
             customerId: d.customer_id,
             customerName: d.customer_name || 'Akua Serwaa Boateng',
-            customerPhone: '+233 24 123 4567',
+            customerPhone: d.customer_phone,
             productName: d.product_name || 'Market Trader Working Capital Loan',
             amountRequested: d.amount_requested,
             termMonths: d.term_months,
             purpose: d.purpose || 'Working Capital',
             monthlyIncomeEstimate: d.monthly_income_estimate || 2500,
             businessType: d.business_type || 'Retail & Market Trading',
-            status: d.status,
-            submittedAt: d.created_at || new Date().toISOString(),
+            status: d.status as LoanApplication['status'],
+            submittedAt: d.submitted_at,
           }))
           setApplications(mapped)
+          setApplicationOffers(Object.fromEntries(data.flatMap((item) => item.offer ? [[item.id, item.offer] as const] : [])))
+          setApplicationPricing(Object.fromEntries(data.flatMap((item) =>
+            item.pricing_terms ? [[item.id, item.pricing_terms] as const] : []
+          )))
         }
       })
       .catch((err) => console.warn('Could not fetch real loan applications:', err))
-  }, [])
+    refresh()
+    window.addEventListener('focus', refresh)
+    return () => {
+      ignore = true
+      window.removeEventListener('focus', refresh)
+    }
+  }, [productsOnly])
+
+  const [collectionsReport, setCollectionsReport] = useState<LoanCollectionsReport | null>(null)
+  const [reportError, setReportError] = useState('')
+  useEffect(() => {
+    if (activeTab !== 'reports') return
+    let ignore = false
+    setReportError('')
+    fetchLoanCollectionsReport().then((report) => {
+      if (!ignore) setCollectionsReport(report)
+    }).catch((error: Error) => {
+      if (!ignore) setReportError(error.message)
+    })
+    return () => { ignore = true }
+  }, [activeTab])
+
+  const selectedPricing = selectedApp ? applicationPricing[selectedApp.id] : undefined
+
+  const selectedOffer = selectedApp ? applicationOffers[selectedApp.id] : undefined
+
+  const saveReviewedApplication = (saved: LoanApplicationData) => {
+    setApplications((items) => items.map((item) => item.id === saved.id
+      ? { ...item, status: saved.status as LoanApplication['status'] }
+      : item))
+    const offer = saved.offer
+    if (offer) setApplicationOffers((items) => ({ ...items, [saved.id]: offer }))
+    setSelectedApp(null)
+  }
 
   const handleDecision = async (outcome: 'approved' | 'rejected') => {
-    if (!selectedApp) return
-    const reason =
-      decisionReason || (outcome === 'approved' ? 'Meets income & KYC criteria' : 'Insufficient cashflow evidence')
-
+    if (!selectedApp || reviewPending) return
+    setReviewPending(true)
     try {
-      await reviewLoanApplication(selectedApp.id, {
+      const saved = await reviewLoanApplication(selectedApp.id, {
         decision: outcome,
-        decision_reason: reason,
+        decision_reason: decisionReason,
+        disbursement_date: outcome === 'approved' ? disbursementDate : undefined,
       })
-      if (outcome === 'approved') {
-        toast.success(
-          'Loan Approved & Disbursed!',
-          `Application ${selectedApp.applicationNumber} approved. Active Loan record and repayment schedule created in SQLite.`
-        )
-      } else {
-        toast.error(
-          'Loan Rejected',
-          `Application ${selectedApp.applicationNumber} rejected. Reason logged in audit trail.`
-        )
-      }
-    } catch {
-      if (outcome === 'approved') {
-        toast.success('Loan Approved!', `Application ${selectedApp.applicationNumber} approved.`)
-      } else {
-        toast.error('Loan Rejected', `Application ${selectedApp.applicationNumber} rejected.`)
-      }
+      saveReviewedApplication(saved)
+      toast.success(outcome === 'approved' ? 'Offer issued' : 'Application rejected', saved.application_number)
+    } catch (error) {
+      toast.error('Application review failed', (error as Error).message)
+    } finally {
+      setReviewPending(false)
     }
+  }
 
-    const updated = applications.map((a) => {
-      if (a.id === selectedApp.id) {
-        return {
-          ...a,
-          status: outcome,
-          reviewedBy: 'David K. Annan (Manager)',
-          reviewedAt: new Date().toISOString(),
-          decisionReason: reason,
-        }
-      }
-      return a
-    })
-    setApplications(updated)
-    setActionSuccess(`Application ${selectedApp.applicationNumber} has been ${outcome.toUpperCase()}`)
-    setTimeout(() => {
-      setActionSuccess(null)
-      setSelectedApp(null)
-      setDecisionReason('')
-    }, 1500)
+  const handleDisbursement = async () => {
+    if (!selectedApp || !selectedOffer || !paymentReference.trim() || reviewPending) return
+    setReviewPending(true)
+    try {
+      const saved = await disburseLoan(selectedApp.id, selectedOffer.id, paymentReference.trim())
+      saveReviewedApplication(saved)
+      toast.success('Disbursement recorded', saved.application_number)
+    } catch (error) {
+      toast.error('Disbursement could not be recorded', (error as Error).message)
+    } finally {
+      setReviewPending(false)
+    }
   }
 
   const pendingCount = applications.filter((a) => a.status === 'under_review').length
-  const totalCollectionsUnreconciled = INITIAL_COLLECTIONS.reduce((acc, c) => acc + c.amount, 0)
+  const awaitingCash = cashReceipts.filter((receipt) => receipt.collection_method === 'cash' && receipt.status === 'pending_reconciliation')
+  const handoverOfficers = [...new Map(awaitingCash.map((receipt) => [receipt.officer_id, receipt.officer_name])).entries()]
+  const handoverReceipts = awaitingCash.filter((receipt) => receipt.officer_id === handoverOfficer)
+  const expectedPesewas = handoverReceipts.reduce((total, receipt) => total + Math.round(receipt.amount * 100), 0)
+  const totalCollectionsUnreconciled = awaitingCash.reduce((total, receipt) => total + receipt.amount, 0)
+
+  const confirmHandover = async () => {
+    if (handoverBusy || !handoverReceipts.length || Math.round(Number(cashReceived) * 100) !== expectedPesewas) return
+    setHandoverBusy(true)
+    setHandoverError('')
+    try {
+      const ids = handoverReceipts.map((receipt) => receipt.id)
+      const result = await reconcileManagerBatch({ request_id: handoverRequest, receipt_ids: ids, cash_received: Number(cashReceived) })
+      setHandoverReference(result.reference)
+      setCashReceipts((items) => items.map((receipt) => ids.includes(receipt.id) ? { ...receipt, status: 'reconciled' } : receipt))
+      setCashReceived('')
+      setHandoverRequest(crypto.randomUUID())
+    } catch (error) { setHandoverError((error as Error).message) }
+    finally { setHandoverBusy(false) }
+  }
 
   return (
     <div className="space-y-6">
+      {!productsOnly && <>
       {/* 1. Header with View Tabs */}
       <div className="bg-white rounded-2xl p-6 border border-[#DDE7DF] shadow-xs flex flex-col lg:flex-row lg:items-center justify-between gap-4">
         <div>
@@ -427,19 +549,19 @@ export const ManagerDashboard: React.FC = () => {
       {/* 2. Manager Top Metric KPIs */}
       <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4">
         <div className="bg-white p-5 rounded-2xl border border-[#DDE7DF] shadow-xs">
-          <span className="text-xs font-semibold text-[#526458] uppercase">Disbursed Loan Portfolio</span>
+          <span className="text-xs font-semibold text-[#526458] uppercase">Outstanding loan balances</span>
           <div className="text-2xl font-extrabold text-[#14251B] tabular-nums mt-1">
-            {formatCurrency(245000.0)}
+            {branchBalances ? formatCurrency(branchBalances.loans) : 'Unavailable'}
           </div>
-          <span className="text-[11px] text-[#075B38] mt-2 block font-medium">96.4% On-time repayment</span>
+          <span className="text-[11px] text-[#075B38] mt-2 block font-medium">Recorded branch loan balances</span>
         </div>
 
         <div className="bg-white p-5 rounded-2xl border border-[#DDE7DF] shadow-xs">
-          <span className="text-xs font-semibold text-[#526458] uppercase">Confirmed Susu Liabilities</span>
+          <span className="text-xs font-semibold text-[#526458] uppercase">Confirmed savings balances</span>
           <div className="text-2xl font-extrabold text-[#075B38] tabular-nums mt-1">
-            {formatCurrency(189450.0)}
+            {branchBalances ? formatCurrency(branchBalances.savings) : 'Unavailable'}
           </div>
-          <span className="text-[11px] text-[#526458] mt-2 block">Balanced in General Ledger</span>
+          <span className="text-[11px] text-[#526458] mt-2 block">Recorded branch savings accounts</span>
         </div>
 
         <div className="bg-[#FEF3C7]/40 p-5 rounded-2xl border border-[#FDE68A] shadow-xs">
@@ -451,15 +573,17 @@ export const ManagerDashboard: React.FC = () => {
         <div className="bg-white p-5 rounded-2xl border border-[#DDE7DF] shadow-xs">
           <span className="text-xs font-semibold text-[#526458] uppercase">Unreconciled Cash Handover</span>
           <div className="text-2xl font-extrabold text-[#8A5100] tabular-nums mt-1">
-            {batchReconciled ? 'GH₵ 0.00' : formatCurrency(totalCollectionsUnreconciled)}
+            {formatCurrency(totalCollectionsUnreconciled)}
           </div>
           <span className="text-[11px] text-[#526458] mt-2 block">
-            {batchReconciled ? 'All batches balanced with vault' : '3 Field receipts awaiting sign-off'}
+            {`${awaitingCash.length} field receipts awaiting handover`}
           </span>
         </div>
       </div>
 
       {/* 3. View: Overview */}
+      </>}
+
       {activeTab === 'overview' && (
         <div className="grid grid-cols-1 lg:grid-cols-12 gap-5 items-start">
           <div className="lg:col-span-7 bg-white rounded-2xl p-5 border border-[#DDE7DF] shadow-xs space-y-4">
@@ -673,23 +797,17 @@ export const ManagerDashboard: React.FC = () => {
                         )}
                       </div>
 
-                      {/* Status toggle pill */}
-                      <button
-                        onClick={() => handleToggleProductStatus(prod)}
-                        title="Click to toggle Active / Draft status"
-                        className={`text-[11px] px-2.5 py-0.5 rounded-full font-bold cursor-pointer transition-colors flex items-center gap-1 ${
-                          prod.status === 'active'
-                            ? 'bg-emerald-50 text-emerald-700 border border-emerald-200 hover:bg-emerald-100'
-                            : 'bg-amber-50 text-amber-700 border border-amber-200 hover:bg-amber-100'
-                        }`}
-                      >
-                        <span
-                          className={`w-1.5 h-1.5 rounded-full ${
-                            prod.status === 'active' ? 'bg-emerald-500' : 'bg-amber-500'
-                          }`}
-                        />
-                        {prod.status.toUpperCase()}
-                      </button>
+                      {prod.status === 'draft' ? (
+                        <button type="button" disabled={!!changingProduct} onClick={() => handleToggleProductStatus(prod)}
+                          className="rounded-lg border px-2 py-1 text-xs font-bold text-[#075B38]">Publish product</button>
+                      ) : prod.status !== 'archived' && (
+                        <button type="button" role="switch" aria-checked={prod.status === 'active'}
+                          aria-label={`Available for new assignments: ${prod.name}`} disabled={!!changingProduct}
+                          onClick={() => handleToggleProductStatus(prod)}
+                          className={`rounded-full border px-2 py-1 text-xs font-bold ${prod.status === 'active' ? 'bg-emerald-100 text-emerald-900' : 'bg-gray-100 text-gray-700'}`}>
+                          {prod.status === 'active' ? 'Available' : 'Disabled'}
+                        </button>
+                      )}
                     </div>
 
                     <h3 className="text-base font-bold text-[#14251B] mt-2.5">{prod.name}</h3>
@@ -712,7 +830,7 @@ export const ManagerDashboard: React.FC = () => {
                         {prod.category === 'savings' ? 'Interest p.a.:' : 'Monthly Interest:'}
                       </span>
                       <strong className="text-sm font-extrabold text-[#075B38]">
-                        {prod.interest_rate}% {prod.category !== 'savings' && `(${prod.interest_calc_method})`}
+                        {prod.interest_calc_method === 'fixed' ? `${formatCurrency(prod.fixed_interest_amount ?? 0)} fixed` : `${prod.interest_rate}% (${prod.category === 'savings' ? 'annual' : 'monthly'})`}
                       </strong>
                     </div>
 
@@ -730,7 +848,7 @@ export const ManagerDashboard: React.FC = () => {
                     <div>
                       <span className="text-[11px] text-[#526458] block">Schedule:</span>
                       <span className="font-semibold text-[#14251B] capitalize">
-                        {prod.repayment_frequency}
+                        {repaymentFrequencyLabel(prod.repayment_frequency)}
                       </span>
                     </div>
                   </div>
@@ -787,7 +905,7 @@ export const ManagerDashboard: React.FC = () => {
                         <span>Direct Individual Credit Facility</span>
                       </div>
                       <div className="text-[11px] text-blue-800 flex items-center justify-between">
-                        <span>Fee: {prod.processing_fee_pct}% upfront</span>
+                        <span>Fee: {prod.processing_fee_pct}%</span>
                         <span>Grace: {prod.grace_period_days} days</span>
                       </div>
                     </div>
@@ -795,6 +913,10 @@ export const ManagerDashboard: React.FC = () => {
 
                   {/* Card Actions Footer */}
                   <div className="flex items-center justify-end gap-2 pt-2 border-t border-[#EFF4F0]">
+                    {prod.category !== 'savings' && prod.status === 'active' && (
+                      <Link to={`${productsOnly ? '/admin' : '/manager'}/assignments?product=${encodeURIComponent(prod.id)}`}
+                        className="rounded-lg border px-3 py-1.5 text-xs font-bold text-[#075B38]">Assign product</Link>
+                    )}
                     <button
                       onClick={() => openEditProductModal(prod)}
                       className="px-3 py-1.5 bg-[#F8FAF9] hover:bg-[#EEF2F0] text-[#14251B] border border-[#DDE7DF] rounded-xl text-xs font-bold flex items-center gap-1 cursor-pointer transition-colors"
@@ -822,9 +944,9 @@ export const ManagerDashboard: React.FC = () => {
               <CheckSquare className="w-5 h-5 text-[#075B38]" />
               <div>
                 <h2 className="text-sm sm:text-base font-bold text-[#14251B]">
-                  Loan Review & Decision Queue
+                  Loans to review
                 </h2>
-                <p className="text-xs text-[#526458]">Maker-Checker Segregated Approval Authority</p>
+                <p className="text-xs text-[#526458]">Review applications and issue offers</p>
               </div>
             </div>
             <span className="text-xs text-[#075B38] font-bold bg-[#F0FAF3] px-3 py-1 rounded-lg border border-[#B7EBC6]">
@@ -864,7 +986,12 @@ export const ManagerDashboard: React.FC = () => {
                     </td>
                     <td className="py-3 px-3 text-center">
                       <button
-                        onClick={() => setSelectedApp(app)}
+                        onClick={() => {
+                          setDisbursementDate(applicationOffers[app.id]?.disbursement_date ?? '')
+                          setPaymentReference('')
+                          setDecisionReason('')
+                          setSelectedApp(app)
+                        }}
                         className="px-3 py-1 bg-[#075B38] hover:bg-[#06472F] text-white rounded-lg font-semibold text-xs cursor-pointer shadow-xs"
                       >
                         Inspect & Review
@@ -895,46 +1022,30 @@ export const ManagerDashboard: React.FC = () => {
             </span>
           </div>
 
-          <div className="p-4 rounded-xl border border-[#B7EBC6] bg-[#F0FAF3] flex flex-col sm:flex-row sm:items-center justify-between gap-3 text-xs">
-            <div>
-              <span className="font-bold text-[#075B38] block text-sm">
-                Field Officer: Kwame Osei Mensah &bull; Makola Zone B
-              </span>
-              <span className="text-[#526458]">
-                Physical Cash Presented:{' '}
-                <strong className="text-sm text-[#14251B]">{formatCurrency(totalCollectionsUnreconciled)}</strong> (10
-                collection receipts)
-              </span>
+          <div className="space-y-3 rounded-xl border bg-[#F8FAF9] p-4 text-sm">
+            {handoverError && <p role="alert" className="text-red-700">{handoverError}</p>}
+            {handoverReference && <p role="status" className="font-semibold text-[#075B38]">Cash received. Reference {handoverReference}</p>}
+            {!awaitingCash.length && !handoverError && <p>No receipts are awaiting cash handover.</p>}
+            <div className="grid items-end gap-3 sm:grid-cols-3">
+              <label>Field officer
+                <select className="block w-full rounded-lg border p-2" value={handoverOfficer} disabled={handoverBusy}
+                  onChange={(event) => { setHandoverOfficer(event.target.value); setHandoverRequest(crypto.randomUUID()); setHandoverError('') }}>
+                  <option value="">Select officer</option>
+                  {handoverOfficers.map(([id, name]) => <option key={id} value={id}>{name}</option>)}
+                </select>
+              </label>
+              <div>Expected cash<strong className="block">{formatCurrency(expectedPesewas / 100)} ({handoverReceipts.length} receipts)</strong></div>
+              <label>Cash received (GHS)
+                <input type="number" min="0.01" step="0.01" className="block w-full rounded-lg border p-2" value={cashReceived}
+                  disabled={handoverBusy} onChange={(event) => { setCashReceived(event.target.value); setHandoverRequest(crypto.randomUUID()) }} />
+              </label>
             </div>
-
-            {batchReconciled ? (
-              <span className="px-4 py-2 bg-[#DCF5E2] text-[#075B38] font-bold rounded-xl border border-[#B7EBC6] flex items-center gap-1.5">
-                <CheckCircle2 className="w-4 h-4" /> Reconciled &amp; Posted to Vault
-              </span>
-            ) : (
-              <button
-                onClick={async () => {
-                  try {
-                    await reconcileManagerBatch({
-                      notes: 'Accra Central field physical cash reconciled to vault by David K. Annan',
-                    })
-                    toast.success(
-                      'Cash Handover Reconciled!',
-                      `GH₵ ${totalCollectionsUnreconciled.toFixed(2)} posted to Vault (1010) and General Ledger balanced.`
-                    )
-                  } catch {
-                    toast.success(
-                      'Batch Reconciled!',
-                      `GH₵ ${totalCollectionsUnreconciled.toFixed(2)} physical cash confirmed and posted.`
-                    )
-                  }
-                  setBatchReconciled(true)
-                }}
-                className="px-4 py-2 bg-[#075B38] hover:bg-[#06472F] text-white font-bold rounded-xl shadow-xs cursor-pointer"
-              >
-                Confirm Physical Cash &amp; Post to Vault
-              </button>
-            )}
+            {cashReceived && <p>Difference: {formatCurrency((Math.round(Number(cashReceived) * 100) - expectedPesewas) / 100)}</p>}
+            <button type="button" onClick={confirmHandover}
+              disabled={handoverBusy || !handoverReceipts.length || Math.round(Number(cashReceived) * 100) !== expectedPesewas}
+              className="rounded-lg bg-[#075B38] px-4 py-2 font-bold text-white disabled:opacity-50">
+              {handoverBusy ? 'Confirming...' : 'Confirm cash received'}
+            </button>
           </div>
 
           <div className="overflow-x-auto rounded-xl border border-[#EFF4F0]">
@@ -949,16 +1060,16 @@ export const ManagerDashboard: React.FC = () => {
                 </tr>
               </thead>
               <tbody className="divide-y divide-[#EFF4F0]">
-                {INITIAL_COLLECTIONS.map((c) => (
+                {(handoverOfficer ? cashReceipts.filter((receipt) => receipt.officer_id === handoverOfficer && receipt.collection_method === "cash") : awaitingCash).map((c) => (
                   <tr key={c.id} className="hover:bg-[#F8FAF9]">
                     <td className="py-3 px-3 font-mono font-bold text-[#075B38]">{c.reference}</td>
-                    <td className="py-3 px-3 font-semibold text-[#14251B]">{c.customerName}</td>
+                    <td className="py-3 px-3 font-semibold text-[#14251B]">{c.customer_name}</td>
                     <td className="py-3 px-3 text-[#526458]">{c.location}</td>
                     <td className="py-3 px-3 text-right font-extrabold text-[#14251B] tabular-nums">
                       {formatCurrency(c.amount)}
                     </td>
                     <td className="py-3 px-3 text-center whitespace-nowrap">
-                      <StatusBadge status={batchReconciled ? 'posted' : c.status} />
+                      <StatusBadge status={c.status} label={c.status === 'pending_reconciliation' ? 'Awaiting cash handover' : c.status === 'reconciled' ? 'Cash received' : undefined} />
                     </td>
                   </tr>
                 ))}
@@ -968,44 +1079,49 @@ export const ManagerDashboard: React.FC = () => {
         </div>
       )}
 
-      {/* 6. View: Daily Reports */}
       {activeTab === 'reports' && (
-        <div className="bg-white rounded-2xl p-6 border border-[#DDE7DF] shadow-xs space-y-6">
-          <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+        <section className="space-y-4 rounded-2xl border bg-white p-5">
+          <div className="flex items-center justify-between gap-3">
             <div>
-              <h2 className="text-base font-bold text-[#14251B]">Branch Financial Reconciliation Reports</h2>
-              <p className="text-xs text-[#526458]">Accra Central Branch Daily Operations Closing Statement</p>
+              <h2 className="font-bold">Loan collections report</h2>
+              {collectionsReport && <p className="text-sm text-[#526458]">As of {collectionsReport.as_of}</p>}
             </div>
-            <button
-              onClick={() => window.print()}
-              className="px-3.5 py-2 border border-[#DDE7DF] hover:bg-[#F8FAF9] rounded-xl text-xs font-semibold cursor-pointer flex items-center gap-1.5"
-            >
-              <Printer className="w-3.5 h-3.5" />
-              Print Daily Report
+            <button onClick={() => window.print()} className="flex items-center gap-2 rounded-lg border px-3 py-2 text-xs font-semibold">
+              <Printer className="w-4 h-4" /> Print report
             </button>
           </div>
-
-          <div className="grid grid-cols-1 md:grid-cols-3 gap-4 text-xs">
-            <div className="p-4 rounded-xl bg-[#F8FAF9] border space-y-2">
-              <span className="text-[#526458] block font-semibold uppercase">Daily Cash In Vault</span>
-              <span className="text-xl font-black text-[#075B38] block tabular-nums">GH₵ 42,850.00</span>
-              <span className="text-[11px] text-[#526458] block">Vault code: ACC-VLT-01</span>
-            </div>
-            <div className="p-4 rounded-xl bg-[#F8FAF9] border space-y-2">
-              <span className="text-[#526458] block font-semibold uppercase">Total Susu Liability</span>
-              <span className="text-xl font-black text-[#14251B] block tabular-nums">GH₵ 189,450.00</span>
-              <span className="text-[11px] text-[#526458] block">Balanced across 342 active plans</span>
-            </div>
-            <div className="p-4 rounded-xl bg-[#F8FAF9] border space-y-2">
-              <span className="text-[#526458] block font-semibold uppercase">Performing Loan Ratio</span>
-              <span className="text-xl font-black text-[#075B38] block tabular-nums">98.2%</span>
-              <span className="text-[11px] text-[#526458] block">PAR 30 Days: 1.8% (Target &lt; 5%)</span>
-            </div>
-          </div>
-        </div>
+          {reportError && <p role="alert" className="text-sm text-red-700">{reportError}</p>}
+          {!collectionsReport && !reportError && <p className="text-sm">Loading scheduled repayments?</p>}
+          {collectionsReport && (
+            <>
+              <dl className="grid grid-cols-2 gap-3 rounded-xl bg-[#F8FAF9] p-3 text-sm">
+                <div><dt>Due today</dt><dd className="font-bold">{formatCurrency(collectionsReport.due_today)}</dd></div>
+                <div><dt>Overdue</dt><dd className="font-bold">{formatCurrency(collectionsReport.overdue)}</dd></div>
+              </dl>
+              {collectionsReport.loans_without_schedule > 0 && (
+                <p className="text-xs text-[#526458]">{collectionsReport.loans_without_schedule} open loans have no dated schedule on file.</p>
+              )}
+              {collectionsReport.installments.length ? (
+                <div className="overflow-auto">
+                  <table className="w-full text-left text-xs">
+                    <thead><tr><th>Loan</th><th>Customer</th><th>Due date</th><th>Days overdue</th><th className="text-right">Amount due</th></tr></thead>
+                    <tbody className="divide-y">
+                      {collectionsReport.installments.map((row) => (
+                        <tr key={`${row.loan_id}-${row.due_date}`}>
+                          <td className="py-2">{row.loan_number}<span className="block text-[#526458]">{row.product_name}</span></td>
+                          <td>{row.customer_name}</td><td>{row.due_date}</td><td>{row.days_overdue}</td>
+                          <td className="text-right font-semibold">{formatCurrency(row.amount_due)}</td>
+                        </tr>
+                      ))}
+                    </tbody>
+                  </table>
+                </div>
+              ) : <p className="text-sm">No scheduled repayments are due or overdue.</p>}
+            </>
+          )}
+        </section>
       )}
 
-      {/* Review Modal */}
       {selectedApp && (
         <div className="fixed inset-0 bg-black/40 z-50 flex items-center justify-center p-4">
           <div className="bg-white rounded-2xl max-w-lg w-full p-6 shadow-xl border border-[#DDE7DF] space-y-4">
@@ -1018,12 +1134,6 @@ export const ManagerDashboard: React.FC = () => {
               </button>
             </div>
 
-            {actionSuccess ? (
-              <div className="py-6 text-center text-[#075B38] space-y-2">
-                <CheckCircle2 className="w-12 h-12 mx-auto" />
-                <h4 className="font-bold text-base">{actionSuccess}</h4>
-              </div>
-            ) : (
               <div className="space-y-4 text-xs">
                 <div className="grid grid-cols-2 gap-3 p-3 bg-[#F8FAF9] rounded-xl border">
                   <div>
@@ -1044,6 +1154,15 @@ export const ManagerDashboard: React.FC = () => {
                   </div>
                 </div>
 
+                {selectedPricing && (
+                  <dl className="grid grid-cols-2 gap-2 rounded-xl bg-[#F0FAF3] p-3">
+                    <dt>Loan product</dt><dd>{selectedPricing.product_name}</dd>
+                    <dt>Interest</dt><dd>{formatCurrency(selectedPricing.total_interest)}</dd>
+                    <dt>Processing fee</dt><dd>{formatCurrency(selectedPricing.processing_fee)}</dd>
+                    <dt>Total to repay</dt><dd>{formatCurrency(selectedPricing.total_repayable)}</dd>
+                    <dt>Installments</dt><dd>{selectedPricing.installments.length}</dd>
+                  </dl>
+                )}
                 <div>
                   <span className="text-[#526458] block mb-1">Stated Purpose:</span>
                   <p className="p-2.5 bg-[#F8FAF9] rounded-lg border text-[#14251B]">{selectedApp.purpose}</p>
@@ -1062,27 +1181,41 @@ export const ManagerDashboard: React.FC = () => {
                   />
                 </div>
 
-                <div className="p-2.5 bg-[#F0FAF3] rounded-lg border border-[#B7EBC6] text-[11px] text-[#075B38]">
-                  <ShieldCheck className="w-4 h-4 inline mr-1" />
-                  Your manager approval threshold is GH₵ 15,000.00. This application is eligible.
-                </div>
-
-                <div className="flex items-center justify-end gap-3 pt-3 border-t">
-                  <button
-                    onClick={() => handleDecision('rejected')}
-                    className="px-4 py-2 border border-[#B42318] text-[#B42318] hover:bg-[#FEE2E2] rounded-xl font-bold cursor-pointer"
-                  >
-                    Reject Application
-                  </button>
-                  <button
-                    onClick={() => handleDecision('approved')}
-                    className="px-5 py-2 bg-[#075B38] hover:bg-[#06472F] text-white rounded-xl font-bold shadow-xs cursor-pointer"
-                  >
-                    Approve Application
-                  </button>
-                </div>
+                {selectedOffer && <p>Estimated APR {selectedOffer.estimated_apr.toFixed(2)}% ? {selectedOffer.schedule.length} scheduled payments</p>}
+                {['under_review', 'offer_ready', 'offer_accepted'].includes(selectedApp.status) && (
+                  <div className="space-y-3 border-t pt-3">
+                    <label className="block font-semibold">
+                      Planned disbursement date
+                      <input type="date" value={disbursementDate} onChange={(event) => setDisbursementDate(event.target.value)}
+                        className="mt-1 block rounded-lg border p-2" />
+                    </label>
+                    <div className="flex justify-end gap-2">
+                      {selectedApp.status === 'under_review' && (
+                        <button disabled={reviewPending} onClick={() => handleDecision('rejected')} className="rounded-lg border px-3 py-2 text-red-700">Reject application</button>
+                      )}
+                      <button disabled={reviewPending || !disbursementDate} onClick={() => handleDecision('approved')}
+                        className="rounded-lg bg-[#075B38] px-3 py-2 font-semibold text-white disabled:opacity-50">
+                        {selectedOffer ? 'Issue updated offer' : 'Approve and issue offer'}
+                      </button>
+                    </div>
+                  </div>
+                )}
+                {selectedApp.status === 'offer_accepted' && selectedOffer && (
+                  <div className="space-y-2 border-t pt-3">
+                    <p>Agreed disbursement date {selectedOffer.disbursement_date}</p>
+                    <label className="block font-semibold">
+                      Confirmed payment reference
+                      <input value={paymentReference} onChange={(event) => setPaymentReference(event.target.value)}
+                        maxLength={120} className="mt-1 block w-full rounded-lg border p-2" />
+                    </label>
+                    <button disabled={reviewPending || !paymentReference.trim()} onClick={handleDisbursement}
+                      className="rounded-lg bg-[#075B38] px-3 py-2 font-semibold text-white disabled:opacity-50">
+                      Record confirmed disbursement
+                    </button>
+                  </div>
+                )}
+                {selectedOffer?.payment_reference && <p>Disbursement reference {selectedOffer.payment_reference}</p>}
               </div>
-            )}
           </div>
         </div>
       )}
@@ -1161,6 +1294,9 @@ export const ManagerDashboard: React.FC = () => {
                           grace_period_days: isGrp ? 14 : isSav ? 0 : 7,
                           cycle_days: isSav ? 31 : prev.cycle_days,
                           interest_rate: isSav ? 5.0 : isGrp ? 2.9 : 3.5,
+                          interest_calc_method: 'flat',
+                          fixed_interest_amount: null,
+                          repayment_options: [],
                         }))
                       }}
                       className={`p-3 rounded-xl border text-left cursor-pointer transition-all ${
@@ -1265,13 +1401,20 @@ export const ManagerDashboard: React.FC = () => {
                     <div className="grid grid-cols-2 gap-3">
                       <div>
                         <label className="block text-[11px] font-semibold text-[#526458] mb-1">
-                          {prodForm.category === 'savings' ? 'Annual Interest (% p.a.)' : 'Monthly Interest Rate (%)'}
+                          {prodForm.category === 'savings' ? 'Annual Interest (% p.a.)' : prodForm.interest_calc_method === 'fixed' ? 'Fixed Interest Amount (GH?)' : 'Monthly Interest Rate (%)'}
                         </label>
                         <input
                           type="number"
-                          step="0.1"
-                          value={prodForm.interest_rate}
-                          onChange={(e) => setProdForm({ ...prodForm, interest_rate: Number(e.target.value) })}
+                          min="0"
+                          step="0.01"
+                          required
+                          value={prodForm.interest_calc_method === 'fixed' ? prodForm.fixed_interest_amount ?? '' : prodForm.interest_rate}
+                          onChange={(e) => setProdForm({
+                            ...prodForm,
+                            ...(prodForm.interest_calc_method === 'fixed'
+                              ? { fixed_interest_amount: e.target.value === '' ? null : Number(e.target.value) }
+                              : { interest_rate: Number(e.target.value) }),
+                          })}
                           className="w-full p-2 border border-[#DDE7DF] rounded-lg bg-white text-xs font-bold text-[#075B38]"
                         />
                       </div>
@@ -1281,10 +1424,17 @@ export const ManagerDashboard: React.FC = () => {
                         </label>
                         <select
                           value={prodForm.interest_calc_method}
-                          onChange={(e) => setProdForm({ ...prodForm, interest_calc_method: e.target.value as any })}
+                          onChange={(e) => setProdForm({
+                            ...prodForm,
+                            interest_calc_method: e.target.value as typeof prodForm.interest_calc_method,
+                            repayment_options: prodForm.repayment_options.map((option) => ({
+                              ...option, interest_rate: null, fixed_interest_amount: null,
+                            })),
+                          })}
                           className="w-full p-2 border border-[#DDE7DF] rounded-lg bg-white text-xs"
                         >
-                          <option value="flat">Flat Rate Formula</option>
+                          <option value="flat">Flat interest</option>
+                          {prodForm.category !== 'savings' && <option value="fixed">Fixed interest amount</option>}
                           <option value="reducing_balance">Reducing Balance Formula</option>
                         </select>
                       </div>
@@ -1315,21 +1465,96 @@ export const ManagerDashboard: React.FC = () => {
                       </div>
                       <div>
                         <label className="block text-[11px] font-semibold text-[#526458] mb-1">
-                          Repayment Frequency
+                          Default repayment frequency
                         </label>
                         <select
                           value={prodForm.repayment_frequency}
-                          onChange={(e) => setProdForm({ ...prodForm, repayment_frequency: e.target.value as any })}
+                          onChange={(e) => setProdForm({ ...prodForm, repayment_frequency: e.target.value as RepaymentFrequency })}
                           className="w-full p-2 border border-[#DDE7DF] rounded-lg bg-white text-xs"
                         >
-                          <option value="daily">Daily (Susu)</option>
-                          <option value="weekly">Weekly</option>
-                          <option value="biweekly">Bi-Weekly</option>
-                          <option value="monthly">Monthly</option>
+                          {Object.entries(repaymentFrequencies).map(([value, label]) => (
+                            <option key={value} value={value}>{label}</option>
+                          ))}
                         </select>
                       </div>
                     </div>
                   </div>
+
+                  {prodForm.category !== 'savings' && (
+                    <section className="space-y-3 rounded-xl border p-4">
+                      <h4 className="font-bold">Repayment options</h4>
+                      <p className="text-[#526458]">Set the time to repay in months. Each option uses the product defaults unless you customize it.</p>
+                      {prodForm.repayment_options.map((option, index) => (
+                        <div key={index} className="space-y-2 rounded-lg border p-3">
+                          <div className="flex items-end justify-between gap-3">
+                            <label>Time to repay (months)
+                              <input type="number" required min={prodForm.min_tenure_months} max={prodForm.max_tenure_months}
+                                className="block w-28 rounded-lg border p-2" value={option.term_months || ''}
+                                onChange={(event) => updateRepaymentOption(index, { term_months: Number(event.target.value) })} />
+                            </label>
+                            <button type="button" className="text-red-700" onClick={() => setProdForm({
+                              ...prodForm, repayment_options: prodForm.repayment_options.filter((_, position) => position !== index),
+                            })}>Remove</button>
+                          </div>
+                          <details>
+                            <summary className="cursor-pointer font-semibold">Advanced pricing and frequency</summary>
+                            <div className="mt-2 grid grid-cols-2 gap-2">
+                              <label>Payment frequency
+                                <select className="block w-full rounded-lg border p-2" value={option.repayment_frequency ?? ''}
+                                  onChange={(event) => updateRepaymentOption(index, { repayment_frequency: (event.target.value as RepaymentFrequency) || null })}>
+                                  <option value="">Use product default</option>
+                                  {Object.entries(repaymentFrequencies).map(([value, label]) => <option key={value} value={value}>{label}</option>)}
+                                </select>
+                              </label>
+                              <label>{prodForm.interest_calc_method === 'fixed' ? 'Fixed interest (GH?)' : 'Monthly interest rate (%)'}
+                                <input type="number" min="0" step="0.01" placeholder="Use product default"
+                                  className="block w-full rounded-lg border p-2"
+                                  value={(prodForm.interest_calc_method === 'fixed' ? option.fixed_interest_amount : option.interest_rate) ?? ''}
+                                  onChange={(event) => {
+                                    const value = event.target.value === '' ? null : Number(event.target.value)
+                                    updateRepaymentOption(index, prodForm.interest_calc_method === 'fixed'
+                                      ? { fixed_interest_amount: value } : { interest_rate: value })
+                                  }} />
+                              </label>
+                            </div>
+                          </details>
+                        </div>
+                      ))}
+                      <button type="button" className="font-semibold text-[#075B38]" onClick={() => {
+                        const used = new Set(prodForm.repayment_options.map((option) => option.term_months))
+                        const term = Array.from({ length: Math.max(0, prodForm.max_tenure_months - prodForm.min_tenure_months + 1) },
+                          (_, index) => prodForm.min_tenure_months + index).find((value) => !used.has(value))
+                        if (term === undefined) {
+                          toast.error('No available term', 'Expand the loan term limits to add another option.')
+                          return
+                        }
+                        setProdForm({ ...prodForm, repayment_options: [...prodForm.repayment_options, { term_months: term }] })
+                      }}>Add repayment option</button>
+                      <div className="flex flex-wrap items-end gap-2 border-t pt-3">
+                        <label>Sample loan amount (GH?)
+                          <input type="number" min="0.01" step="0.01" className="block rounded-lg border p-2"
+                            placeholder={String(prodForm.min_amount)} value={sampleAmount} onChange={(event) => setSampleAmount(event.target.value)} />
+                        </label>
+                        <button type="button" onClick={handlePreview} className="rounded-lg border px-3 py-2 font-bold">Preview payments</button>
+                      </div>
+                      {visiblePreview?.error && <p role="alert" className="text-red-700">{visiblePreview.error}</p>}
+                      {visiblePreview?.quotes && <div className="overflow-auto">
+                        <table className="w-full text-left">
+                          <thead><tr>{['Term', 'Frequency', 'Payments', 'Interest', 'Fees', 'Est. APR', 'Total'].map((label) => <th key={label} className="p-1">{label}</th>)}</tr></thead>
+                          <tbody>{visiblePreview.quotes.map((quote) => {
+                            const low = Math.min(...quote.installments)
+                            const high = Math.max(...quote.installments)
+                            return <tr key={quote.term_months} className="border-t align-top">
+                              <td className="p-1">{quote.term_months} mo.</td><td className="p-1">{repaymentFrequencyLabel(quote.repayment_frequency)}</td>
+                              <td className="p-1">{quote.installments.length} ? {formatCurrency(low)}{low !== high && `?${formatCurrency(high)}`}</td>
+                              <td className="p-1">{formatCurrency(quote.total_interest)}</td><td className="p-1">{formatCurrency(quote.processing_fee)}</td>
+                              <td className="p-1">{quote.estimated_apr.toFixed(2)}%</td><td className="p-1 font-bold">{formatCurrency(quote.total_repayable)}</td>
+                            </tr>
+                          })}</tbody>
+                        </table>
+                      </div>}
+                    </section>
+                  )}
 
                   {/* Specialized Section: Group / Solidarity Loan */}
                   {prodForm.category === 'group_loan' && (
@@ -1542,13 +1767,13 @@ export const ManagerDashboard: React.FC = () => {
                       <div>
                         <span className="text-[10px] text-[#526458] block uppercase">Interest Rate</span>
                         <strong className="text-xs font-bold text-[#075B38]">
-                          {prodForm.interest_rate}% {prodForm.category === 'savings' ? 'p.a.' : 'monthly'}
+                          {prodForm.interest_calc_method === 'fixed' ? `${formatCurrency(prodForm.fixed_interest_amount ?? 0)} fixed` : `${prodForm.interest_rate}% ${prodForm.category === 'savings' ? 'p.a.' : 'monthly'}`}
                         </strong>
                       </div>
                       <div>
                         <span className="text-[10px] text-[#526458] block uppercase">Schedule</span>
                         <span className="font-semibold text-[#14251B] capitalize">
-                          {prodForm.repayment_frequency}
+                          {repaymentFrequencyLabel(prodForm.repayment_frequency)}
                         </span>
                       </div>
                       <div>

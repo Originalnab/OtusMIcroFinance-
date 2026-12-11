@@ -1,21 +1,12 @@
-import React, { useState } from 'react'
-import { INITIAL_LOANS, INITIAL_LOAN_APPLICATIONS } from '../../data/mockData'
+import { Link, useSearchParams } from 'react-router-dom'
+import { getSession } from '../../services/session'
+import React, { useEffect, useState } from 'react'
 import { formatCurrency, formatDate } from '../../services/formatters'
 import { StatusBadge } from '../../components/common/StatusBadge'
 import { useToast } from '../../context/ToastContext'
-import { createLoanApplication, repayLoan } from '../../services/api'
+import { acceptLoanOffer, createLoanApplication, fetchLoanApplications, fetchLoanQuote, fetchLoanStatement, fetchProducts, repaymentFrequencyLabel, fetchCustomerLoans, type FinancialProductData, type LoanQuote, type LoanApplicationData, type LoanStatement, type LoanData } from '../../services/api'
 import {
-  PaystackContributionModal,
-  ContributionSuccessPayload,
-} from '../../components/savings/PaystackContributionModal'
-import { LoanApplication } from '../../types'
-import {
-  Banknote,
-  Info,
-  Coins,
   PlusCircle,
-  Download,
-  Calendar,
   Calculator,
   CheckCircle2,
   FileText,
@@ -24,142 +15,174 @@ import {
 
 export const CustomerLoans: React.FC = () => {
   const toast = useToast()
-  const [loans, setLoans] = useState(INITIAL_LOANS)
-  const [activeLoan, setActiveLoan] = useState(loans[0])
-  const [applications, setApplications] = useState<LoanApplication[]>(INITIAL_LOAN_APPLICATIONS)
-  const [scheduleFilter, setScheduleFilter] = useState<'all' | 'paid' | 'upcoming'>('all')
+  const [loans, setLoans] = useState<LoanData[]>([])
+  const [loanListError, setLoanListError] = useState('')
+  const [selectedLoanId, setSelectedLoanId] = useState<string | null>(null)
+  const [customerId, setCustomerId] = useState<string | null>(null)
+  const [applications, setApplications] = useState<LoanApplicationData[]>([])
+  const [applicationError, setApplicationError] = useState('')
+  const [selectedOfferId, setSelectedOfferId] = useState<string | null>(null)
+  const [accepting, setAccepting] = useState(false)
+  const [acceptedTerms, setAcceptedTerms] = useState(false)
+  const offerApplication = applications.find((application) => application.id === selectedOfferId)
+  const [statement, setStatement] = useState<LoanStatement | null>(null)
+  const [statementError, setStatementError] = useState('')
+  const offer = offerApplication?.offer
+  const offerTerms = offerApplication?.pricing_terms
 
-  const [isRepayModalOpen, setIsRepayModalOpen] = useState(false)
-  const [isApplyModalOpen, setIsApplyModalOpen] = useState(false)
+  useEffect(() => {
+    let ignore = false
+    const refresh = () => {
+      getSession().then((session) => {
+        const id = session.user.customer_id
+        if (!id) throw new Error('This sign-in has no customer profile')
+        if (!ignore) setCustomerId(id)
+        fetchCustomerLoans(id).then((items) => { if (!ignore) { setLoans(items); setLoanListError('') } })
+          .catch((error: Error) => { if (!ignore) setLoanListError(error.message) })
+        return fetchLoanApplications(undefined, id)
+      }).then((items) => {
+        if (!ignore) {
+          setApplications(items)
+          setApplicationError('')
+        }
+      }).catch(() => {
+        if (!ignore) setApplicationError('Could not load your loan applications.')
+      })
+    }
+    refresh()
+    window.addEventListener('focus', refresh)
+    return () => {
+      ignore = true
+      window.removeEventListener('focus', refresh)
+    }
+  }, [])
+
+  const statementLoanId = selectedLoanId ?? offer?.loan_id
+  useEffect(() => {
+    setStatement(null)
+    setStatementError('')
+    if (!statementLoanId || !customerId) return
+    let ignore = false
+    fetchLoanStatement(statementLoanId, customerId).then((data) => {
+      if (!ignore) setStatement(data)
+    }).catch((error: Error) => {
+      if (!ignore) setStatementError(error.message)
+    })
+    return () => { ignore = true }
+  }, [statementLoanId, customerId])
+
+  const handleOfferAcceptance = async () => {
+    if (!offerApplication || !offer || !acceptedTerms || accepting || !customerId) return
+    setAccepting(true)
+    try {
+      const updated = await acceptLoanOffer(offerApplication.id, offer.id, customerId)
+      setApplications((items) => items.map((item) => item.id === updated.id ? updated : item))
+      setSelectedOfferId(null)
+      toast.success('Offer accepted', 'The branch can now record disbursement on the agreed date.')
+    } catch (error) {
+      toast.error('Offer could not be accepted', (error as Error).message)
+    } finally {
+      setAccepting(false)
+    }
+  }
+
+  const [handoff] = useSearchParams()
+  const [isApplyModalOpen, setIsApplyModalOpen] = useState(handoff.has('product'))
   const [loanAmount, setLoanAmount] = useState('3000')
   const [loanTerm, setLoanTerm] = useState('6')
   const [loanPurpose, setLoanPurpose] = useState('')
+  const [monthlyIncome, setMonthlyIncome] = useState('')
   const [applySuccess, setApplySuccess] = useState(false)
 
-  // Calculator values
-  const amount = parseFloat(loanAmount) || 0
-  const months = parseInt(loanTerm, 10) || 6
-  const interestRate = 0.15
-  const totalInterest = amount * interestRate
-  const totalRepayable = amount + totalInterest
-  const monthlyInstalment = months > 0 ? totalRepayable / months : 0
+  const [products, setProducts] = useState<FinancialProductData[]>([])
+  const [productId, setProductId] = useState('')
+  const [quote, setQuote] = useState<LoanQuote | null>(null)
+  const [quoteError, setQuoteError] = useState('')
+  const [productError, setProductError] = useState('')
+  const [submitting, setSubmitting] = useState(false)
+  const [quoteRevision, setQuoteRevision] = useState(0)
+  const amount = Number(loanAmount)
+  const months = Number(loanTerm)
+  const product = products.find((item) => item.id === productId)
+  const currentQuote = quote?.product_id === productId && quote.principal === amount && quote.term_months === months ? quote : null
 
-  const nextUpcoming = activeLoan.instalments.find((i) => i.status === 'upcoming')
-  const progressPct = Math.min(
-    100,
-    Math.round((activeLoan.totalPaid / activeLoan.totalRepayable) * 100)
-  )
+  const selectProduct = (item: FinancialProductData) => {
+    setProductId(item.id)
+    setLoanAmount(String(item.min_amount))
+    setLoanTerm(String(item.repayment_options?.[0]?.term_months ?? item.min_tenure_months))
+  }
 
-  const filteredInstalments = activeLoan.instalments.filter((inst) =>
-    scheduleFilter === 'all' ? true : inst.status === scheduleFilter
-  )
-
-  const handleRepaySuccess = ({ amount: paidAmt }: ContributionSuccessPayload) => {
-    const updatedLoans = loans.map((loan) => {
-      if (loan.id !== activeLoan.id) return loan
-
-      let markedOne = false
-      const updatedInstalments = loan.instalments.map((inst) => {
-        if (!markedOne && inst.status === 'upcoming') {
-          markedOne = true
-          return {
-            ...inst,
-            paidAmount: paidAmt,
-            status: 'paid' as const,
-            paidDate: new Date().toISOString(),
-          }
-        }
-        return inst
-      })
-
-      const newTotalPaid = Math.min(loan.totalRepayable, loan.totalPaid + paidAmt)
-      const newOutstanding = Math.max(0, loan.outstandingBalance - paidAmt)
-
-      return {
-        ...loan,
-        totalPaid: newTotalPaid,
-        outstandingBalance: newOutstanding,
-        status: newOutstanding === 0 ? ('fully_paid' as const) : loan.status,
-        instalments: updatedInstalments,
-      }
+  useEffect(() => {
+    if (!isApplyModalOpen) return
+    let ignore = false
+    setProductError('')
+    fetchProducts({ status: 'active', category: 'individual_loan' }).then((items) => {
+      if (ignore) return
+      setProducts(items)
+      const requested = items.find((item) => item.id === handoff.get('product'))
+      if (requested) {
+        selectProduct(requested)
+        setLoanAmount(handoff.get('amount') ?? String(requested.min_amount))
+        setLoanTerm(handoff.get('term') ?? String(requested.min_tenure_months))
+      } else if (handoff.has('product')) {
+        setProductId('')
+        setProductError('This loan product is no longer available. Choose another product.')
+      } else if (items.length) selectProduct(items[0])
+      else setProductError('There are no active individual loan products.')
+    }).catch(() => {
+      if (!ignore) setProductError('Could not load loan products.')
     })
+    return () => { ignore = true }
+  }, [isApplyModalOpen, handoff])
 
-    setLoans(updatedLoans)
-    setActiveLoan(updatedLoans.find((l) => l.id === activeLoan.id)!)
-
-    repayLoan(activeLoan.id, {
-      amount: paidAmt,
-      payer_name: activeLoan.customerName,
-      payer_phone: '+233 24 123 4567',
-      payment_method: 'paystack_momo',
-    }).catch((err) =>
-      console.warn('Loan repay sync note:', err)
-    )
-    toast.success('Repayment Recorded!', `GH₵ ${paidAmt.toFixed(2)} received and applied to loan ${activeLoan.loanNumber}.`)
-  }
-
-  const handleApplySubmit = (e: React.FormEvent) => {
-    e.preventDefault()
-    const newApp: LoanApplication = {
-      id: `app-${Date.now()}`,
-      applicationNumber: `APP-2026-${Math.floor(100 + Math.random() * 899)}`,
-      customerId: activeLoan.customerId,
-      customerName: activeLoan.customerName,
-      customerPhone: '+233 24 123 4567',
-      productName: 'Market Trader Working Capital Loan',
-      amountRequested: amount,
-      termMonths: months,
-      purpose: loanPurpose || 'Working capital restocking',
-      monthlyIncomeEstimate: Math.round(monthlyInstalment * 3.5),
-      businessType: 'Retail & Market Trading',
-      status: 'submitted',
-      submittedAt: new Date().toISOString(),
+  useEffect(() => {
+    setQuote(null)
+    setQuoteError('')
+    if (!isApplyModalOpen || !product || amount <= 0 || !Number.isInteger(months) || months <= 0) return
+    const controller = new AbortController()
+    const timer = window.setTimeout(() => {
+      fetchLoanQuote(product.id, amount, months, controller.signal)
+        .then(setQuote)
+        .catch((error: Error) => {
+          if (!controller.signal.aborted) setQuoteError(error.message)
+        })
+    }, 250)
+    return () => {
+      window.clearTimeout(timer)
+      controller.abort()
     }
-    setApplications((prev) => [newApp, ...prev])
-    setApplySuccess(true)
+  }, [isApplyModalOpen, product, amount, months, quoteRevision])
 
-    createLoanApplication({
-      customer_id: 'c0000001-0001-0001-0001-000000000001',
-      customer_name: activeLoan.customerName,
-      customer_phone: '+233 24 123 4567',
-      amount_requested: amount,
-      term_months: months,
-      purpose: loanPurpose || 'Working capital restocking',
-      monthly_income_estimate: Math.round(monthlyInstalment * 3.5),
-      product_name: 'Market Trader Working Capital Loan',
-    }).catch((err) => console.warn('Loan application sync note:', err))
+  const handleApplySubmit = async (e: React.FormEvent) => {
+    e.preventDefault()
+    if (!currentQuote || submitting || !customerId) return
+    setSubmitting(true)
+    try {
+      const saved = await createLoanApplication({
+        customer_id: customerId,
 
-    toast.success('Application Submitted!', 'Loan request queued for Branch Manager review.')
-
-    setTimeout(() => {
-      setApplySuccess(false)
-      setIsApplyModalOpen(false)
-      setLoanPurpose('')
-    }, 1500)
-  }
-
-  const handleDownloadSchedule = () => {
-    const rows = [
-      ['Instalment #', 'Due Date', 'Principal (GHS)', 'Interest (GHS)', 'Total Due (GHS)', 'Status'],
-      ...activeLoan.instalments.map((i) => [
-        String(i.instalmentNumber),
-        formatDate(i.dueDate),
-        i.principalAmount.toFixed(2),
-        i.interestAmount.toFixed(2),
-        i.totalDue.toFixed(2),
-        i.status,
-      ]),
-    ]
-    const csv = rows.map((r) => r.map((c) => `"${c}"`).join(',')).join('\n')
-    const blob = new Blob([csv], { type: 'text/csv;charset=utf-8;' })
-    const url = URL.createObjectURL(blob)
-    const a = document.createElement('a')
-    a.href = url
-    a.download = `OTUS_Loan_Schedule_${activeLoan.loanNumber}.csv`
-    a.click()
-    URL.revokeObjectURL(url)
-
-    toast.info('Schedule Downloaded', `Repayment schedule for ${activeLoan.loanNumber} saved as CSV.`)
+        product_id: productId,
+        expected_quote: currentQuote,
+        amount_requested: amount,
+        term_months: months,
+        purpose: loanPurpose,
+        monthly_income_estimate: Number(monthlyIncome),
+      })
+      setApplications((items) => [saved, ...items.filter((item) => item.id !== saved.id)])
+      setApplySuccess(true)
+      toast.success('Application submitted', 'Your loan request is queued for review.')
+      window.setTimeout(() => {
+        setApplySuccess(false)
+        setIsApplyModalOpen(false)
+        setLoanPurpose('')
+        setMonthlyIncome('')
+      }, 1500)
+    } catch (error) {
+      setQuoteRevision((value) => value + 1)
+      toast.error('Application could not be submitted', (error as Error).message)
+    } finally {
+      setSubmitting(false)
+    }
   }
 
   return (
@@ -170,152 +193,29 @@ export const CustomerLoans: React.FC = () => {
           My Loans
         </h1>
         <p className="text-xs sm:text-sm text-[#526458] mt-1">
-          Track your active credit facility, make Mobile Money repayments, and apply for business financing.
+          Check your loan balance, review an offer, or apply for a loan.
         </p>
       </div>
 
-      {/* 2. Hero Row: Green Loan Balance Banner + 3 Quick Actions */}
-      <div className="grid grid-cols-1 lg:grid-cols-12 gap-4 items-stretch">
-        {/* Left: Deep Green Gradient Balance Hero */}
-        <div className="lg:col-span-7 bg-gradient-to-r from-[#05462A] via-[#075B38] to-[#0D783D] rounded-2xl p-5 sm:p-6 text-white relative overflow-hidden shadow-sm flex items-center gap-4 sm:gap-5">
-          <svg
-            viewBox="0 0 260 120"
-            className="absolute right-0 bottom-0 h-full w-64 pointer-events-none opacity-45"
-            preserveAspectRatio="none"
-          >
-            <path d="M40,120 Q110,45 190,85 T260,30 L260,120 Z" fill="#73C91B" fillOpacity="0.35" />
-            <path d="M90,120 Q150,70 220,95 T260,65 L260,120 Z" fill="#A6EC4E" fillOpacity="0.25" />
-          </svg>
-
-          <div className="w-14 h-14 rounded-2xl bg-white/15 border border-white/15 flex items-center justify-center shrink-0 relative z-10">
-            <Banknote className="w-7 h-7 text-[#9FF266]" />
-          </div>
-
-          <div className="relative z-10 min-w-0">
-            <div className="flex items-center gap-1.5 text-xs sm:text-sm text-[#D6F5E0] font-medium">
-              <span>Outstanding Loan Balance</span>
-              <span
-                title={`Loan ID: ${activeLoan.loanNumber}`}
-                className="cursor-help opacity-80 hover:opacity-100"
-              >
-                <Info className="w-3.5 h-3.5" />
-              </span>
-            </div>
-            <div className="text-2xl sm:text-3xl font-black tracking-tight tabular-nums mt-0.5">
-              {formatCurrency(activeLoan.outstandingBalance)}
-            </div>
-            {nextUpcoming ? (
-              <p className="text-[11px] text-[#B7EBC6] mt-0.5">
-                Next instalment: <strong>{formatCurrency(nextUpcoming.totalDue)}</strong> due {formatDate(nextUpcoming.dueDate)}
-              </p>
-            ) : (
-              <p className="text-[11px] text-[#B7EBC6] mt-0.5">
-                All instalments settled on this facility
-              </p>
-            )}
-          </div>
-        </div>
-
-        {/* Right: 3 Quick Action Tiles */}
-        <div className="lg:col-span-5 bg-[#F2FAF5] rounded-2xl border border-[#DCEEE2] grid grid-cols-3 divide-x divide-[#DCEEE2] overflow-hidden shadow-2xs">
-          <button
-            type="button"
-            onClick={() => setIsRepayModalOpen(true)}
-            disabled={activeLoan.outstandingBalance <= 0}
-            className="py-4 px-2 flex flex-col items-center justify-center gap-2 hover:bg-[#E6F5EC] disabled:opacity-50 transition-colors cursor-pointer text-center"
-          >
-            <Coins className="w-6 h-6 text-[#075B38]" />
-            <span className="text-xs font-semibold text-[#14251B] leading-tight">
-              Pay<br />Instalment
-            </span>
-          </button>
-
-          <button
-            type="button"
-            onClick={() => setIsApplyModalOpen(true)}
-            className="py-4 px-2 flex flex-col items-center justify-center gap-2 hover:bg-[#E6F5EC] transition-colors cursor-pointer text-center"
-          >
-            <PlusCircle className="w-6 h-6 text-[#075B38]" />
-            <span className="text-xs font-semibold text-[#14251B] leading-tight">
-              Apply for<br />Loan
-            </span>
-          </button>
-
-          <button
-            type="button"
-            onClick={handleDownloadSchedule}
-            className="py-4 px-2 flex flex-col items-center justify-center gap-2 hover:bg-[#E6F5EC] transition-colors cursor-pointer text-center"
-          >
-            <Download className="w-6 h-6 text-[#075B38]" />
-            <span className="text-xs font-semibold text-[#14251B] leading-tight">
-              Download<br />Schedule
-            </span>
-          </button>
-        </div>
+      <div className="flex flex-wrap items-center justify-between gap-3 rounded-xl border bg-white p-4">
+        <div><h2 className="font-bold">Outstanding loan balance</h2><p className="text-lg font-bold text-[#075B38]">
+          {loanListError ? 'Unavailable' : formatCurrency(loans.reduce((total, loan) => total + loan.outstanding_balance, 0))}
+        </p></div>
+        <button type="button" onClick={() => setIsApplyModalOpen(true)} className="rounded-lg bg-[#075B38] px-4 py-2 text-sm font-bold text-white">
+          Apply for a loan
+        </button>
       </div>
+      {loanListError && <p role="alert" className="text-red-700">{loanListError}</p>}
+      {loans.length > 0 && <section className="space-y-3 rounded-xl border bg-white p-4">
+        <h2 className="font-bold">My loan balances</h2>
+        {loans.map((loan) => <div key={loan.id} className="flex flex-wrap items-center justify-between gap-2 border-b py-2 text-sm">
+          <div><strong>{loan.product_name}</strong><p>{loan.loan_number} | {formatCurrency(loan.outstanding_balance)} outstanding</p></div>
+          <button onClick={() => { setSelectedOfferId(null); setSelectedLoanId(loan.id) }} className="font-semibold text-[#075B38] underline">View statement</button>
+        </div>)}
+        <p className="text-sm text-[#526458]">To pay in cash, visit your branch or contact your assigned field officer.</p>
+      </section>}
 
-      {/* 3. Active Loan Facility & Repayment Progress Card */}
-      <div className="bg-[#F4FAF6] rounded-2xl border border-[#DCEEE2] p-5 space-y-5 shadow-2xs">
-        <div className="flex items-center justify-between">
-          <h2 className="text-sm sm:text-base font-bold text-[#14251B] flex items-center gap-2">
-            <FileText className="w-4 h-4 text-[#075B38]" />
-            Active Loan Facility
-          </h2>
-          <span className="text-[11px] font-mono text-[#526458]">{activeLoan.loanNumber}</span>
-        </div>
-
-        <div className="grid grid-cols-2 lg:grid-cols-4 gap-4">
-          <div className="space-y-1">
-            <span className="text-[11px] text-[#526458] block">Loan Product</span>
-            <span className="text-sm sm:text-base font-bold text-[#14251B] block leading-snug">
-              {activeLoan.productName}
-            </span>
-            <StatusBadge status={activeLoan.status} />
-          </div>
-
-          <div className="space-y-1">
-            <span className="text-[11px] text-[#526458] block">Principal Disbursed</span>
-            <span className="text-sm sm:text-base font-extrabold text-[#14251B] tabular-nums block">
-              {formatCurrency(activeLoan.principal)}
-            </span>
-            <span className="text-[11px] text-[#526458] block">
-              {activeLoan.interestRatePercentage}% flat ({activeLoan.termMonths} mos)
-            </span>
-          </div>
-
-          <div className="space-y-1">
-            <span className="text-[11px] text-[#526458] block">Total Paid to Date</span>
-            <span className="text-sm sm:text-base font-extrabold text-[#075B38] tabular-nums block">
-              {formatCurrency(activeLoan.totalPaid)}
-            </span>
-          </div>
-
-          <div className="space-y-1">
-            <span className="text-[11px] text-[#526458] block">Maturity Date</span>
-            <span className="text-sm sm:text-base font-extrabold text-[#14251B] block">
-              {formatDate(activeLoan.maturityDate)}
-            </span>
-          </div>
-        </div>
-
-        {/* Repayment Progress Bar */}
-        <div className="space-y-2 pt-1">
-          <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-1 text-xs">
-            <span className="font-bold text-[#14251B]">Repayment Progress</span>
-            <span className="font-semibold text-[#14251B] tabular-nums">
-              {formatCurrency(activeLoan.totalPaid)} of {formatCurrency(activeLoan.totalRepayable)} ({progressPct}%)
-            </span>
-          </div>
-          <div className="w-full h-5 rounded-full bg-[#DCEEE2] overflow-hidden">
-            <div
-              className="h-full rounded-full bg-gradient-to-r from-[#075B38] to-[#169C58] flex items-center justify-center text-[11px] font-bold text-white transition-all duration-500"
-              style={{ width: `${Math.max(progressPct, 12)}%` }}
-            >
-              {progressPct}%
-            </div>
-          </div>
-        </div>
-      </div>
+      <Link to="/customer/loan-calculator" className="inline-block rounded-xl border px-4 py-2 text-sm font-bold text-[#075B38]">Open Loan Calculator</Link>
 
       {/* 4. My Loan Applications Pipeline */}
       <div className="bg-white rounded-2xl border border-[#DDE7DF] shadow-2xs p-5 space-y-3">
@@ -332,6 +232,7 @@ export const CustomerLoans: React.FC = () => {
           </button>
         </div>
 
+        {applicationError && <p role="alert" className="text-sm text-red-700">{applicationError}</p>}
         <div className="grid grid-cols-1 md:grid-cols-2 gap-3">
           {applications.map((app) => (
             <div
@@ -341,121 +242,119 @@ export const CustomerLoans: React.FC = () => {
               <div className="min-w-0 space-y-0.5">
                 <div className="flex items-center gap-2">
                   <span className="text-xs font-mono font-bold text-[#075B38]">
-                    {app.applicationNumber}
+                    {app.application_number}
                   </span>
                   <StatusBadge status={app.status} />
                 </div>
                 <p className="text-xs font-bold text-[#14251B] truncate">{app.purpose}</p>
                 <p className="text-[11px] text-[#526458]">
-                  {app.termMonths} Months &bull; Submitted {formatDate(app.submittedAt)}
+                  {app.term_months} Months &bull; Submitted {formatDate(app.submitted_at)}
                 </p>
               </div>
               <div className="text-right shrink-0">
                 <span className="text-sm font-extrabold text-[#14251B] tabular-nums block">
-                  {formatCurrency(app.amountRequested)}
+                  {formatCurrency(app.amount_requested)}
                 </span>
+                {app.offer && (
+                  <button onClick={() => {
+                    setAcceptedTerms(false)
+                    setSelectedLoanId(null)
+                    setSelectedOfferId(app.id)
+                  }} className="mt-1 text-xs font-bold text-[#075B38] underline">
+                    {app.status === 'disbursed' ? 'View loan statement' : 'View loan offer'}
+                  </button>
+                )}
               </div>
             </div>
           ))}
         </div>
       </div>
 
-      {/* 5. Repayment Schedule Table */}
-      <div className="bg-white rounded-2xl border border-[#DDE7DF] shadow-2xs overflow-hidden">
-        <div className="px-5 py-4 flex flex-col sm:flex-row sm:items-center justify-between gap-3 border-b border-[#EFF4F0]">
-          <h2 className="text-base font-bold text-[#14251B] flex items-center gap-2">
-            <Calendar className="w-4 h-4 text-[#075B38]" />
-            Repayment Schedule &amp; Instalments
-          </h2>
-
-          <div className="flex items-center gap-1.5 bg-[#F8FAF9] p-1 rounded-xl border border-[#DDE7DF] self-start sm:self-auto">
-            {(['all', 'paid', 'upcoming'] as const).map((f) => (
-              <button
-                key={f}
-                type="button"
-                onClick={() => setScheduleFilter(f)}
-                className={`px-3 py-1 rounded-lg text-xs font-semibold capitalize cursor-pointer transition-colors ${
-                  scheduleFilter === f
-                    ? 'bg-[#075B38] text-white'
-                    : 'text-[#526458] hover:text-[#14251B]'
-                }`}
-              >
-                {f}
-              </button>
-            ))}
+      {offer && offerTerms && offerApplication && (
+        <div role="dialog" aria-modal="true" aria-labelledby="loan-offer-title"
+          className="fixed inset-0 z-50 grid place-items-center bg-black/50 p-4">
+          <div className="w-full max-w-xl max-h-[85vh] overflow-auto rounded-2xl bg-white p-5 space-y-4">
+            <div className="flex items-center justify-between">
+              <h2 id="loan-offer-title" className="font-bold text-lg">{offerApplication.status === 'disbursed' ? 'Loan statement' : 'Loan offer'}</h2>
+              <button aria-label="Close loan offer" onClick={() => setSelectedOfferId(null)}><X className="w-5 h-5" /></button>
+            </div>
+            <dl className="grid grid-cols-2 gap-2 rounded-xl bg-[#F0FAF3] p-3 text-sm">
+              <dt>Product</dt><dd>{offerTerms.product_name}</dd>
+              <dt>Amount you receive</dt><dd>{formatCurrency(offerTerms.principal)}</dd>
+              <dt>Disbursement date</dt><dd>{offer.disbursement_date}</dd>
+              <dt>Interest</dt><dd>{formatCurrency(offerTerms.total_interest)}</dd>
+              <dt>Processing fee</dt><dd>{formatCurrency(offerTerms.processing_fee)}</dd>
+              <dt>Estimated APR</dt><dd>{offer.estimated_apr.toFixed(2)}%</dd>
+              <dt>Total to repay</dt><dd className="font-bold">{formatCurrency(offerTerms.total_repayable)}</dd>
+            </dl>
+            {statementError && <p role="alert" className="text-sm text-red-700">{statementError}</p>}
+            {statement && (
+              <dl className="grid grid-cols-2 gap-2 text-sm">
+                <dt>Paid so far</dt><dd>{formatCurrency(statement.total_paid)}</dd>
+                <dt>Outstanding balance</dt><dd>{formatCurrency(statement.outstanding_balance)}</dd>
+              </dl>
+            )}
+            <table className="w-full text-sm text-left">
+              <thead><tr><th>Payment date</th><th className="text-right">Amount due</th>{statement && <th className="text-right">Remaining</th>}</tr></thead>
+              <tbody className="divide-y">
+                {offer.schedule.map((entry, index) => (
+                  <tr key={entry.due_date}>
+                    <td className="py-1">{entry.due_date}</td>
+                    <td className="text-right">{formatCurrency(entry.amount)}</td>
+                    {statement && <td className="text-right">{formatCurrency(statement.installments[index].remaining)}</td>}
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+            {statement && (
+              <section className="space-y-2 text-sm">
+                <h3 className="font-bold">Repayment receipts</h3>
+                {!statement.payments.length && <p>No repayments recorded yet.</p>}
+                {statement.payments.map((payment) => (
+                  <div key={payment.reference} className="flex flex-wrap items-center justify-between gap-2 border-b py-2">
+                    <span>{formatDate(payment.timestamp)} ? {payment.reference}</span>
+                    <StatusBadge status={payment.status} />
+                    <strong>{formatCurrency(payment.amount)}</strong>
+                  </div>
+                ))}
+              </section>
+            )}
+            {offer.accepted_at && <p className="text-sm">Accepted {formatDate(offer.accepted_at)}</p>}
+            {offerApplication.status === 'offer_ready' && (
+              <div className="space-y-3 border-t pt-3">
+                <label className="flex gap-2 text-sm">
+                  <input type="checkbox" checked={acceptedTerms} onChange={(event) => setAcceptedTerms(event.target.checked)} />
+                  I accept the loan amount, charges, and payment schedule shown above.
+                </label>
+                <button disabled={!acceptedTerms || accepting} onClick={handleOfferAcceptance}
+                  className="rounded-xl bg-[#075B38] px-4 py-2 text-sm font-bold text-white disabled:opacity-50">
+                  Accept loan offer
+                </button>
+              </div>
+            )}
           </div>
         </div>
+      )}
 
-        <div className="overflow-x-auto">
-          <table className="w-full text-left text-xs sm:text-[13px]">
-            <thead className="bg-[#F8FAF9] text-[#14251B] font-bold border-b border-[#DDE7DF]">
-              <tr>
-                <th className="py-3 px-4">#</th>
-                <th className="py-3 px-4">Due Date</th>
-                <th className="py-3 px-4 text-right">Principal (GH₵)</th>
-                <th className="py-3 px-4 text-right">Interest (GH₵)</th>
-                <th className="py-3 px-4 text-right">Total Due (GH₵)</th>
-                <th className="py-3 px-4 text-center">Status</th>
-                <th className="py-3 px-4 text-right">Action</th>
-              </tr>
-            </thead>
-            <tbody className="divide-y divide-[#EFF4F0]">
-              {filteredInstalments.map((inst) => {
-                const isNextDue = nextUpcoming?.id === inst.id
-                return (
-                  <tr
-                    key={inst.id}
-                    className={isNextDue ? 'bg-[#F0FAF3]' : 'hover:bg-[#F8FAF9] transition-colors'}
-                  >
-                    <td className="py-3 px-4 font-bold text-[#14251B]">{inst.instalmentNumber}</td>
-                    <td className="py-3 px-4 text-[#526458] whitespace-nowrap">
-                      {formatDate(inst.dueDate)}
-                    </td>
-                    <td className="py-3 px-4 text-right font-mono text-[#526458] tabular-nums">
-                      {inst.principalAmount.toFixed(2)}
-                    </td>
-                    <td className="py-3 px-4 text-right font-mono text-[#526458] tabular-nums">
-                      {inst.interestAmount.toFixed(2)}
-                    </td>
-                    <td className="py-3 px-4 text-right font-bold text-[#14251B] tabular-nums">
-                      {inst.totalDue.toFixed(2)}
-                    </td>
-                    <td className="py-3 px-4 text-center whitespace-nowrap">
-                      <StatusBadge status={inst.status} />
-                    </td>
-                    <td className="py-3 px-4 text-right whitespace-nowrap">
-                      {isNextDue ? (
-                        <button
-                          type="button"
-                          onClick={() => setIsRepayModalOpen(true)}
-                          className="px-3 py-1 bg-[#075B38] hover:bg-[#05462A] text-white font-bold text-[11px] rounded-lg cursor-pointer"
-                        >
-                          Pay Now
-                        </button>
-                      ) : (
-                        <span className="text-[11px] text-[#8A9D92]">—</span>
-                      )}
-                    </td>
-                  </tr>
-                )
-              })}
-            </tbody>
-          </table>
-        </div>
-      </div>
-
-      {/* Paystack Mobile Money Repayment Modal */}
-      <PaystackContributionModal
-        isOpen={isRepayModalOpen}
-        onClose={() => setIsRepayModalOpen(false)}
-        planId={activeLoan.id}
-        planName={`${activeLoan.productName} (${activeLoan.loanNumber})`}
-        defaultAmount={nextUpcoming ? Math.round(nextUpcoming.totalDue) : 958}
-        amountLabel="Repayment Amount (GH₵)"
-        successTitle="Loan Repayment Verified"
-        successMessage="Your Mobile Money repayment has been verified and applied to your loan balance."
-        onSuccess={handleRepaySuccess}
-      />
+      {selectedLoanId && <section className="space-y-3 rounded-xl border bg-white p-4">
+        <div className="flex justify-between gap-2"><h2 className="font-bold">Loan statement {statement?.loan_number}</h2>
+          <button type="button" onClick={() => setSelectedLoanId(null)} className="underline">Close</button></div>
+        {statementError && <p role="alert" className="text-red-700">{statementError}</p>}
+        {!statement && !statementError && <p>Loading statement...</p>}
+        {statement && <>
+          <p>{formatCurrency(statement.total_paid)} paid | {formatCurrency(statement.outstanding_balance)} outstanding</p>
+          {statement.installments.length > 0 && <ul className="divide-y">
+            {statement.installments.map((item) => <li className="py-2 text-sm" key={item.due_date}>
+              {item.due_date} | {formatCurrency(item.remaining)} remaining
+            </li>)}
+          </ul>}
+          <h3 className="font-semibold">Payment receipts</h3>
+          {!statement.payments.length && <p className="text-sm">No receipts on this statement.</p>}
+          <ul className="divide-y">{statement.payments.map((payment) => <li key={payment.reference} className="py-2 text-sm">
+            {payment.reference} | {formatCurrency(payment.amount)} | {formatDate(payment.timestamp)}
+          </li>)}</ul>
+        </>}
+      </section>}
 
       {/* Apply Loan Modal with Real-time Calculator */}
       {isApplyModalOpen && (
@@ -484,6 +383,18 @@ export const CustomerLoans: React.FC = () => {
               </div>
             ) : (
               <form onSubmit={handleApplySubmit} className="space-y-4">
+                <label className="block text-xs font-semibold">
+                  Loan product
+                  <select className="block w-full rounded-xl border p-2" value={productId}
+                    onChange={(event) => {
+                      const selected = products.find((item) => item.id === event.target.value)
+                      if (selected) { selectProduct(selected); setProductError('') }
+                    }}>
+                    {!products.length && <option value="">Choose a loan product</option>}
+                    {products.map((item) => <option key={item.id} value={item.id}>{item.name}</option>)}
+                  </select>
+                </label>
+                {productError && <p role="alert" className="text-xs text-red-700">{productError}</p>}
                 <div className="grid grid-cols-2 gap-3">
                   <div>
                     <label className="block text-xs font-semibold text-[#14251B] mb-1">
@@ -491,9 +402,9 @@ export const CustomerLoans: React.FC = () => {
                     </label>
                     <input
                       type="number"
-                      min="500"
-                      max="20000"
-                      step="500"
+                      min={product?.min_amount}
+                      max={product?.max_amount}
+                      step="0.01"
                       required
                       value={loanAmount}
                       onChange={(e) => setLoanAmount(e.target.value)}
@@ -504,15 +415,17 @@ export const CustomerLoans: React.FC = () => {
                     <label className="block text-xs font-semibold text-[#14251B] mb-1">
                       Term (Months)
                     </label>
-                    <select
-                      value={loanTerm}
-                      onChange={(e) => setLoanTerm(e.target.value)}
-                      className="w-full text-sm px-3 py-2 border border-[#DDE7DF] rounded-xl bg-[#F8FAF9] focus:outline-none focus:ring-2 focus:ring-[#075B38]"
-                    >
-                      <option value="3">3 Months</option>
-                      <option value="6">6 Months</option>
-                      <option value="12">12 Months</option>
-                    </select>
+                    {product?.repayment_options?.length ? (
+                      <select value={loanTerm} onChange={(event) => setLoanTerm(event.target.value)} className="w-full rounded-xl border p-2">
+                        {product.repayment_options.map((option) => <option key={option.term_months} value={option.term_months}>
+                          {option.term_months} months ? {repaymentFrequencyLabel(option.repayment_frequency ?? product.repayment_frequency)}
+                        </option>)}
+                      </select>
+                    ) : (
+                      <input type="number" required min={product?.min_tenure_months} max={product?.max_tenure_months}
+                      value={loanTerm} onChange={(event) => setLoanTerm(event.target.value)}
+                      className="w-full text-sm px-3 py-2 border rounded-xl" />
+                    )}
                   </div>
                 </div>
 
@@ -530,22 +443,36 @@ export const CustomerLoans: React.FC = () => {
                   />
                 </div>
 
-                <div className="p-3.5 rounded-xl bg-[#F0FAF3] border border-[#B7EBC6] text-xs space-y-1.5">
-                  <div className="flex justify-between text-[#526458]">
-                    <span>Indicative Monthly Instalment:</span>
-                    <strong className="text-[#075B38] font-bold text-sm">
-                      {formatCurrency(monthlyInstalment)} / mo
-                    </strong>
+                <label className="block text-xs font-semibold">
+                  Estimated monthly income (GH?)
+                  <input className="block w-full rounded-xl border p-2" type="number" min="0" step="0.01" required
+                    value={monthlyIncome} onChange={(event) => setMonthlyIncome(event.target.value)} />
+                </label>
+                {quoteError && <p role="alert" className="text-xs text-red-700">{quoteError}</p>}
+                {currentQuote && handoff.get('product') === productId && handoff.get('total') &&
+                  (Number(handoff.get('total')) !== currentQuote.total_repayable ||
+                   Number(handoff.get('fee')) !== currentQuote.processing_fee ||
+                   Number(handoff.get('interest')) !== currentQuote.total_interest ||
+                   handoff.get('frequency') !== currentQuote.repayment_frequency ||
+                   handoff.get('rate') !== String(currentQuote.interest_rate ?? 'fixed')) && (
+                    <p className="text-xs text-amber-800">This quote differs from the calculator estimate. Review the current figures before submitting.</p>
+                  )}
+                {currentQuote && (
+                  <div className="p-3.5 rounded-xl bg-[#F0FAF3] border border-[#B7EBC6] text-xs space-y-1.5">
+                    <div className="flex justify-between"><span>Amount you receive</span><strong>{formatCurrency(currentQuote.principal)}</strong></div>
+                    <div className="flex justify-between"><span>Interest</span><span>{formatCurrency(currentQuote.total_interest)}</span></div>
+                    <div className="flex justify-between"><span>Processing fee</span><span>{formatCurrency(currentQuote.processing_fee)}</span></div>
+                    {currentQuote.interest_rate != null && <div className="flex justify-between"><span>Monthly interest rate</span><span>{Number((currentQuote.interest_rate * 100).toFixed(4))}%</span></div>}
+                    {currentQuote.estimated_apr != null && <div className="flex justify-between"><span>Estimated APR</span><span>{currentQuote.estimated_apr.toFixed(2)}%</span></div>}
+                    <div className="flex justify-between"><span>Total to repay</span><strong>{formatCurrency(currentQuote.total_repayable)}</strong></div>
+                    <details>
+                      <summary>{currentQuote.installments.length} installments ? {repaymentFrequencyLabel(currentQuote.repayment_frequency)}</summary>
+                      <ol className="list-decimal pl-5 max-h-32 overflow-auto">
+                        {currentQuote.installments.map((value, index) => <li key={index}>{formatCurrency(value)}</li>)}
+                      </ol>
+                    </details>
                   </div>
-                  <div className="flex justify-between text-[#526458]">
-                    <span>Total Interest (15% flat):</span>
-                    <span>{formatCurrency(totalInterest)}</span>
-                  </div>
-                  <div className="flex justify-between font-bold text-[#14251B] pt-1 border-t border-[#B7EBC6]/60">
-                    <span>Total Repayable:</span>
-                    <span>{formatCurrency(totalRepayable)}</span>
-                  </div>
-                </div>
+                )}
 
                 <div className="flex items-center justify-end gap-2 pt-2">
                   <button
@@ -557,6 +484,7 @@ export const CustomerLoans: React.FC = () => {
                   </button>
                   <button
                     type="submit"
+                    disabled={!currentQuote || submitting || !customerId || !!productError}
                     className="px-5 py-2 bg-[#075B38] hover:bg-[#05462A] text-white font-bold text-xs rounded-xl shadow-xs cursor-pointer"
                   >
                     Submit Application

@@ -1,4 +1,4 @@
-import React, { useState, useEffect } from 'react'
+import React, { useRef, useState, useEffect } from 'react'
 import { StatusBadge } from '../../components/common/StatusBadge'
 import { useToast } from '../../context/ToastContext'
 import {
@@ -34,7 +34,8 @@ export const FieldCustomers: React.FC = () => {
   // Collection modal state
   const [activeCustomer, setActiveCustomer] = useState<FieldAssignedCustomer | null>(null)
   const [collectMode, setCollectMode] = useState<'susu' | 'repayment'>('susu')
-  const [amount, setAmount] = useState('50')
+  const [amount, setAmount] = useState('')
+  const retry = useRef<{ fingerprint: string; id: string } | undefined>(undefined)
   const [submitting, setSubmitting] = useState(false)
   const [success, setSuccess] = useState(false)
 
@@ -44,7 +45,7 @@ export const FieldCustomers: React.FC = () => {
       const data = await fetchFieldAssignedCustomers()
       setCustomers(data)
     } catch (err) {
-      console.warn('Failed to fetch customers, using fallback:', err)
+      toast.error('Could not load customers', (err as Error).message)
     } finally {
       setLoading(false)
     }
@@ -65,7 +66,7 @@ export const FieldCustomers: React.FC = () => {
   const openCollect = (c: FieldAssignedCustomer, mode: 'susu' | 'repayment') => {
     setActiveCustomer(c)
     setCollectMode(mode)
-    setAmount(mode === 'susu' ? '50' : '200')
+    setAmount('')
     setSuccess(false)
   }
 
@@ -77,53 +78,25 @@ export const FieldCustomers: React.FC = () => {
 
     setSubmitting(true)
     try {
-      if (collectMode === 'susu') {
-        await recordFieldCollection({
-          customer_id: activeCustomer.id,
-          customer_name: activeCustomer.full_name,
-          account_id: activeCustomer.susu_account_id || activeCustomer.id,
-          amount: numAmt,
-          collection_type: 'susu',
-          officer_id: OFFICER_ID,
-          officer_name: OFFICER_NAME,
-          location: activeCustomer.business_location || 'Field Zone',
-        })
-      } else {
-        await recordFieldRepayment({
-          loan_id: activeCustomer.loan_id || '',
-          customer_id: activeCustomer.id,
-          customer_name: activeCustomer.full_name,
-          amount: numAmt,
-          officer_id: OFFICER_ID,
-          officer_name: OFFICER_NAME,
-          location: activeCustomer.business_location || 'Field Zone',
-        })
+      const fingerprint = `${collectMode}:${activeCustomer.id}:${numAmt}`
+      if (retry.current?.fingerprint !== fingerprint) retry.current = { fingerprint, id: crypto.randomUUID() }
+      const payload = {
+        request_id: retry.current.id, customer_id: activeCustomer.id, customer_name: activeCustomer.full_name,
+        amount: numAmt, officer_id: OFFICER_ID, officer_name: OFFICER_NAME, location: activeCustomer.business_location,
       }
-
+      const receipt = collectMode === 'susu'
+        ? await recordFieldCollection({ ...payload, account_id: activeCustomer.susu_account_id || '', collection_type: 'susu' })
+        : await recordFieldRepayment({ ...payload, loan_id: activeCustomer.loan_id || '' })
+      retry.current = undefined
       setSuccess(true)
-      if (collectMode === 'susu') {
-        toast.success(
-          'Susu Collection Saved',
-          `GH₵ ${numAmt.toFixed(2)} recorded for ${activeCustomer.full_name} into database.`
-        )
-      } else {
-        toast.success(
-          'Repayment Recorded',
-          `GH₵ ${numAmt.toFixed(2)} recorded for ${activeCustomer.full_name} into database.`
-        )
-      }
+      toast.success('Receipt recorded', `${formatCurrency(receipt.amount)} | ${receipt.reference}`)
       await loadCustomers()
       setTimeout(() => {
         setSuccess(false)
         setActiveCustomer(null)
       }, 1200)
     } catch (err) {
-      console.error('Error submitting collection:', err)
-      setSuccess(true)
-      setTimeout(() => {
-        setSuccess(false)
-        setActiveCustomer(null)
-      }, 1200)
+      toast.error('Cash could not be recorded', (err as Error).message)
     } finally {
       setSubmitting(false)
     }
@@ -136,7 +109,7 @@ export const FieldCustomers: React.FC = () => {
         <div>
           <div className="flex items-center gap-2">
             <h1 className="text-xl sm:text-2xl font-bold text-[#14251B]">
-              Assigned Field Customers
+              My customers
             </h1>
             <button
               onClick={loadCustomers}

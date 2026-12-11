@@ -120,7 +120,7 @@ export interface LoanApplication {
   purpose: string
   monthlyIncomeEstimate: number
   businessType: string
-  status: 'draft' | 'submitted' | 'under_review' | 'approved' | 'rejected'
+  status: 'draft' | 'submitted' | 'under_review' | 'approved' | 'rejected' | 'offer_ready' | 'offer_accepted' | 'disbursed'
   submittedAt: string
   reviewedBy?: string
   reviewedAt?: string

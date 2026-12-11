@@ -38,7 +38,7 @@ export const Sidebar: React.FC = () => {
       case 'field_officer':
         return [
           { to: '/field/dashboard', label: 'Daily Overview', icon: <LayoutDashboard className="w-4 h-4" /> },
-          { to: '/field/customers', label: 'Assigned Customers', icon: <Users className="w-4 h-4" /> },
+          { to: '/field/customers', label: 'My customers', icon: <Users className="w-4 h-4" /> },
           { to: '/field/collections/new', label: 'New Susu Collection', icon: <PiggyBank className="w-4 h-4" /> },
           { to: '/field/repayments/new', label: 'Record Repayment', icon: <Banknote className="w-4 h-4" /> },
           { to: '/field/daily-summary', label: 'Daily Handover', icon: <ClipboardList className="w-4 h-4" /> },
@@ -57,6 +57,7 @@ export const Sidebar: React.FC = () => {
         return [
           { to: '/manager/dashboard', label: 'Branch Overview', icon: <LayoutDashboard className="w-4 h-4" /> },
           { to: '/manager/products', label: 'Product Catalog', icon: <Layers className="w-4 h-4" /> },
+          { to: '/manager/assignments', label: 'Loan Assignments', icon: <Layers className="w-4 h-4" /> },
           { to: '/manager/loans', label: 'Loan Approvals', icon: <CheckSquare className="w-4 h-4" /> },
           { to: '/manager/collections', label: 'Collections Audit', icon: <ReceiptText className="w-4 h-4" /> },
           { to: '/manager/reports', label: 'Daily Reports', icon: <FileSpreadsheet className="w-4 h-4" /> },
@@ -67,6 +68,7 @@ export const Sidebar: React.FC = () => {
           { to: '/admin/customers', label: 'Customers', icon: <Users className="w-4 h-4" /> },
           { to: '/admin/staff', label: 'Staff Management', icon: <Briefcase className="w-4 h-4" /> },
           { to: '/admin/products', label: 'Product Settings', icon: <Settings className="w-4 h-4" /> },
+          { to: '/admin/assignments', label: 'Loan Assignments', icon: <Settings className="w-4 h-4" /> },
           { to: '/admin/reports', label: 'Reports', icon: <FileSpreadsheet className="w-4 h-4" /> },
         ]
 

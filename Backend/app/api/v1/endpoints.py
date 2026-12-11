@@ -1,17 +1,22 @@
+from sqlalchemy import Numeric, cast, func
+import hashlib
 from fastapi import APIRouter, Depends, HTTPException, Query
 from sqlalchemy.orm import Session
+from sqlalchemy.exc import IntegrityError
 from typing import List, Optional
-from datetime import datetime, date
+from datetime import date, datetime, time, timedelta, timezone
+from decimal import Decimal
+from types import SimpleNamespace
 import json
 import random
 import uuid
-import urllib.request
-import urllib.error
 
 from app.db.session import get_db
 from app.models.models import (
     User,
     Customer,
+    CustomerGroup,
+    GroupLoanSplit,
     SavingsAccount,
     Loan,
     Collection,
@@ -32,8 +37,12 @@ from app.schemas.schemas import (
     LoanQuoteRequest,
     LoanQuoteResponse,
     LoanApplicationCreate,
+    LoanAssignmentBatch,
+    CustomerGroupInput,
     LoanApplicationReviewRequest,
     LoanApplicationOut,
+    LoanOfferAcceptance,
+    LoanDisbursementRequest,
     SavingsDepositCreate,
     SavingsAccountCreate,
     LoanRepayRequest,
@@ -53,56 +62,85 @@ from app.schemas.schemas import (
     FinancialProductOut,
 )
 from app.core.config import settings
+from app.core.auth import DEMO_AUTH, current_user, customer_for_user, issue_session, require_roles, verify_password
+from app.core.loan_pricing import installment_share, money, price_product, quote_product, recalculate, validate_options
+from app.core.loan_offers import build_offer
 
 api_router = APIRouter()
 
 
+def ghana_today():
+    return datetime.now(timezone.utc).date()
+
+
 # ── 1. Authentication ─────────────────────────────────────────────────────────
+
+def session_user(db, user):
+    customer = customer_for_user(db, user) if user.role == "customer" else None
+    return {
+        "id": user.id,
+        "identifier": user.identifier,
+        "full_name": user.full_name,
+        "role": user.role,
+        "branch": settings.SINGLE_BRANCH_NAME,
+        "customer_id": customer.id if customer else None,
+    }
+
+
+@api_router.get("/auth/config")
+def auth_config():
+    return {"demo_enabled": DEMO_AUTH}
+
 
 @api_router.post("/auth/login")
 def login(req: LoginRequest, db: Session = Depends(get_db)):
-    user = db.query(User).filter(User.identifier == req.identifier).first()
+    if DEMO_AUTH and req.password == "demo-pass" and req.role:
+        user = db.query(User).filter_by(role=req.role, is_active=True).order_by(User.id).first()
+    else:
+        identifier = req.identifier.strip()
+        if identifier.startswith("+"):
+            identifier = identifier.replace(" ", "")
+        user = db.query(User).filter_by(identifier=identifier, is_active=True).first()
+        if not verify_password(identifier, req.password):
+            user = None
     if not user:
-        user = db.query(User).filter(User.role == (req.role or "customer")).first()
-    if not user:
-        raise HTTPException(status_code=401, detail="Invalid identifier or role")
+        raise HTTPException(401, "Invalid sign-in credentials")
     return {
-        "access_token": f"mock-token-{user.id}",
+        "access_token": issue_session(user.id),
         "token_type": "bearer",
-        "user": {
-            "id": user.id,
-            "identifier": user.identifier,
-            "full_name": user.full_name,
-            "role": user.role,
-            "branch": "Accra Central Branch",
-        },
+        "user": session_user(db, user),
     }
 
 
 @api_router.get("/auth/me")
-def get_me(db: Session = Depends(get_db)):
-    user = db.query(User).first()
-    return user
+def get_me(db: Session = Depends(get_db), user: User = Depends(current_user)):
+    return session_user(db, user)
 
-
-# ── 2. Customers CRUD ─────────────────────────────────────────────────────────
 
 @api_router.get("/customers", response_model=List[CustomerOut])
-def list_customers(db: Session = Depends(get_db)):
-    return db.query(Customer).all()
+def list_customers(db: Session = Depends(get_db),
+    user: User = Depends(require_roles("staff", "manager", "admin")),
+):
+    return db.query(Customer).filter_by(branch_id=user.branch_id).all()
 
 
 @api_router.get("/customers/{customer_id}")
-def get_customer(customer_id: str, db: Session = Depends(get_db)):
-    cust = db.query(Customer).filter(Customer.id == customer_id).first()
-    if not cust:
-        raise HTTPException(status_code=404, detail="Customer not found")
-    return cust
+def get_customer(customer_id: str, db: Session = Depends(get_db),
+    user: User = Depends(require_roles("customer", "staff", "manager", "admin", "field_officer")),
+):
+    return authorize_customer_record(db, user, customer_id)
 
 
 @api_router.post("/customers", response_model=CustomerOut)
-def create_customer(req: CustomerCreate, db: Session = Depends(get_db)):
-    acct_num = f"OTUS-ACC-2026-{random.randint(1000, 9999)}"
+def create_customer(req: CustomerCreate, db: Session = Depends(get_db),
+    user: User = Depends(require_roles("staff", "manager", "admin")),
+):
+    officer = db.get(User, req.assigned_officer_id) if req.assigned_officer_id else None
+    if req.assigned_officer_id and (
+        not officer or officer.role != "field_officer" or officer.branch_id != user.branch_id or not officer.is_active
+    ):
+        raise HTTPException(422, "Select an active field officer from your branch")
+    acct_num = f"OTUS-ACC-{ghana_today().year}-{uuid.uuid4().hex[:10].upper()}"
     cust_id = str(uuid.uuid4())
     cust = Customer(
         id=cust_id,
@@ -120,10 +158,10 @@ def create_customer(req: CustomerCreate, db: Session = Depends(get_db)):
         next_of_kin_name=req.next_of_kin_name,
         next_of_kin_phone=req.next_of_kin_phone,
         next_of_kin_relationship=req.next_of_kin_relationship,
-        kyc_status="verified_manual",
+        kyc_status="pending_review",
         assigned_officer_id=req.assigned_officer_id,
-        assigned_officer_name=req.assigned_officer_name,
-        branch_id="b1a2c3d4-0001-0001-0001-000000000001",
+        assigned_officer_name=officer.full_name if officer else None,
+        branch_id=user.branch_id,
     )
     db.add(cust)
 
@@ -144,12 +182,13 @@ def create_customer(req: CustomerCreate, db: Session = Depends(get_db)):
 
     audit = AuditEvent(
         id=str(uuid.uuid4()),
-        actor_name=req.assigned_officer_name or "System",
-        actor_role="admin",
+        actor_id=user.id,
+        actor_name=user.full_name,
+        actor_role=user.role,
         action="CREATE_CUSTOMER",
         target_entity="Customer",
         target_id=cust_id,
-        details=f"Registered customer {req.full_name} ({acct_num}) with Ghana Card {req.ghana_card_number}",
+        details=f"Registered customer {req.full_name} ({acct_num})",
         correlation_id=str(uuid.uuid4()),
     )
     db.add(audit)
@@ -159,10 +198,26 @@ def create_customer(req: CustomerCreate, db: Session = Depends(get_db)):
 
 
 @api_router.put("/customers/{customer_id}", response_model=CustomerOut)
-def update_customer(customer_id: str, req: CustomerUpdate, db: Session = Depends(get_db)):
-    cust = db.query(Customer).filter(Customer.id == customer_id).first()
-    if not cust:
-        raise HTTPException(status_code=404, detail="Customer not found")
+def update_customer(customer_id: str, req: CustomerUpdate, db: Session = Depends(get_db),
+    user: User = Depends(require_roles("customer", "staff", "manager", "admin")),
+):
+    cust = authorize_customer_record(db, user, customer_id)
+    if user.role == "customer" and (req.model_fields_set - {"phone", "email", "residential_address"}):
+        raise HTTPException(403, "You can update your contact details only")
+    if "assigned_officer_id" in req.model_fields_set:
+        if user.role not in {"manager", "admin"}:
+            raise HTTPException(403, "Only managers and admins can assign a field officer")
+        officer = db.get(User, req.assigned_officer_id) if req.assigned_officer_id else None
+        if req.assigned_officer_id and (
+            not officer or officer.role != "field_officer" or officer.branch_id != user.branch_id or not officer.is_active
+        ):
+            raise HTTPException(422, "Select an active field officer from your branch")
+        cust.assigned_officer_id = officer.id if officer else None
+        cust.assigned_officer_name = officer.full_name if officer else None
+    db.add(AuditEvent(
+        actor_id=user.id, actor_name=user.full_name, actor_role=user.role, action="UPDATE_CUSTOMER",
+        target_entity="Customer", target_id=cust.id, details="Updated customer details", correlation_id=cust.id,
+    ))
     if req.full_name is not None: cust.full_name = req.full_name
     if req.phone is not None: cust.phone = req.phone
     if req.email is not None: cust.email = req.email
@@ -178,15 +233,18 @@ def update_customer(customer_id: str, req: CustomerUpdate, db: Session = Depends
 
 
 @api_router.patch("/customers/{customer_id}/kyc")
-def update_customer_kyc(customer_id: str, req: CustomerKYCUpdate, db: Session = Depends(get_db)):
-    cust = db.query(Customer).filter(Customer.id == customer_id).first()
-    if not cust:
-        raise HTTPException(status_code=404, detail="Customer not found")
+def update_customer_kyc(customer_id: str, req: CustomerKYCUpdate, db: Session = Depends(get_db),
+    user: User = Depends(require_roles("staff", "manager", "admin")),
+):
+    cust = authorize_customer_record(db, user, customer_id)
+    if req.kyc_status not in {"pending_review", "verified_manual", "rejected"}:
+        raise HTTPException(422, "Choose a valid identity review status")
     cust.kyc_status = req.kyc_status
     audit = AuditEvent(
         id=str(uuid.uuid4()),
-        actor_name="Compliance Officer",
-        actor_role="admin",
+        actor_id=user.id,
+        actor_name=user.full_name,
+        actor_role=user.role,
         action="UPDATE_CUSTOMER_KYC",
         target_entity="Customer",
         target_id=customer_id,
@@ -201,25 +259,36 @@ def update_customer_kyc(customer_id: str, req: CustomerKYCUpdate, db: Session = 
 # ── 3. Savings & Susu CRUD ────────────────────────────────────────────────────
 
 @api_router.get("/savings/accounts")
-def list_savings(db: Session = Depends(get_db)):
-    return db.query(SavingsAccount).all()
+def list_savings(db: Session = Depends(get_db),
+    user: User = Depends(require_roles("staff", "manager", "admin")),
+):
+    return db.query(SavingsAccount).join(Customer, SavingsAccount.customer_id == Customer.id).filter(Customer.branch_id == user.branch_id).all()
 
 
 @api_router.get("/savings/accounts/{account_id}")
-def get_savings_account(account_id: str, db: Session = Depends(get_db)):
+def get_savings_account(account_id: str, db: Session = Depends(get_db),
+    user: User = Depends(require_roles("customer", "staff", "manager", "admin", "field_officer")),
+):
     sav = db.query(SavingsAccount).filter(SavingsAccount.id == account_id).first()
     if not sav:
         raise HTTPException(status_code=404, detail="Account not found")
+    authorize_customer_record(db, user, sav.customer_id)
     return sav
 
 
 @api_router.get("/savings/accounts/customer/{customer_id}")
-def get_customer_savings(customer_id: str, db: Session = Depends(get_db)):
+def get_customer_savings(customer_id: str, db: Session = Depends(get_db),
+    user: User = Depends(require_roles("customer", "staff", "manager", "admin", "field_officer")),
+):
+    authorize_customer_record(db, user, customer_id)
     return db.query(SavingsAccount).filter(SavingsAccount.customer_id == customer_id).all()
 
 
 @api_router.post("/savings/accounts")
-def create_savings_account(req: SavingsAccountCreate, db: Session = Depends(get_db)):
+def create_savings_account(req: SavingsAccountCreate, db: Session = Depends(get_db),
+    user: User = Depends(require_roles("staff", "manager", "admin")),
+):
+    authorize_customer_record(db, user, req.customer_id)
     sav_id = str(uuid.uuid4())
     acct_num = f"SUSU-2026-{random.randint(1000, 9999)}"
     sav = SavingsAccount(
@@ -241,95 +310,107 @@ def create_savings_account(req: SavingsAccountCreate, db: Session = Depends(get_
 
 
 @api_router.post("/savings/deposits")
-def teller_counter_deposit(req: SavingsDepositCreate, db: Session = Depends(get_db)):
-    sav = db.query(SavingsAccount).filter(
-        (SavingsAccount.id == req.account_id) | (SavingsAccount.customer_id == req.customer_id)
-    ).first()
+def teller_counter_deposit(req: SavingsDepositCreate, db: Session = Depends(get_db),
+    user: User = Depends(require_roles("staff", "manager")),
+):
+    customer = authorize_customer_record(db, user, req.customer_id)
+    sav = db.query(SavingsAccount).filter_by(id=req.account_id, customer_id=customer.id, status="active").first()
     if not sav:
-        raise HTTPException(status_code=404, detail="Savings account not found")
+        raise HTTPException(404, "Active savings account not found for this customer")
+    amount = cash_amount(req.amount)
+    reference = cash_reference("DEP", user, req.request_id)
+    existing = existing_cash_receipt(db, reference, sav.id, amount)
+    if not existing:
+        increment_savings(db, sav.id, amount)
+        post_cash_receipt(db, reference, user, customer, sav.id, amount, "susu", "teller_cash", "posted", req.location)
+        add_cash_journal(db, reference, "TELLER_DEPOSIT", "Cash in Vault", "Customer Savings Liability", amount)
+        try:
+            db.commit()
+        except IntegrityError:
+            db.rollback()
+            if not existing_cash_receipt(db, reference, sav.id, amount):
+                raise
+    db.refresh(sav)
+    return {"status": "success", "reference": reference, "amount": float(amount), "confirmed_balance": sav.confirmed_balance}
 
-    cust = db.query(Customer).filter(Customer.id == sav.customer_id).first()
-    cust_name = cust.full_name if cust else "Valued Client"
-
-    sav.confirmed_balance = round(sav.confirmed_balance + req.amount, 2)
-    ref = f"DEP-2026-{random.randint(1000, 9999)}"
-    col_id = str(uuid.uuid4())
-
-    col = Collection(
-        id=col_id,
-        reference=ref,
-        customer_id=sav.customer_id,
-        customer_name=cust_name,
-        account_id=sav.id,
-        amount=req.amount,
-        currency="GHS",
-        collection_type="susu",
-        collection_method="teller_cash",
-        officer_id=req.teller_id,
-        officer_name=req.teller_name,
-        status="posted",
-        location=req.location,
-    )
-    db.add(col)
-
-    audit = AuditEvent(
-        id=str(uuid.uuid4()),
-        actor_name=req.teller_name,
-        actor_role="staff",
-        action="TELLER_COUNTER_DEPOSIT",
-        target_entity="SavingsAccount",
-        target_id=sav.id,
-        details=f"Teller received counter cash deposit GH₵ {req.amount:,.2f} for {cust_name}. Ref: {ref}",
-        correlation_id=ref,
-    )
-    db.add(audit)
-    db.commit()
-    return {
-        "status": "success",
-        "reference": ref,
-        "amount": req.amount,
-        "confirmed_balance": sav.confirmed_balance,
-    }
 
 
 # ── 4. Loans & Credit Applications CRUD ───────────────────────────────────────
 
+def published_loan_quote(db, product_id, amount, months):
+    start = ghana_today()
+    pricing = quote_product(db, product_id, amount, months, start)
+    return {**pricing, "estimated_apr": build_offer(pricing, start)["estimated_apr"]}
+
+
 @api_router.post("/loans/quotes", response_model=LoanQuoteResponse)
-def calculate_quote(req: LoanQuoteRequest):
-    rate = 0.15
-    interest = req.amount * rate
-    total = req.amount + interest
-    monthly = total / req.term_months if req.term_months > 0 else total
-    return LoanQuoteResponse(
-        principal=req.amount,
-        interest_rate=rate,
-        total_interest=interest,
-        total_repayable=total,
-        monthly_instalment=round(monthly, 2),
-    )
+def calculate_quote(req: LoanQuoteRequest, db: Session = Depends(get_db)):
+    product = db.get(FinancialProduct, req.product_id)
+    if not product or product.category != "individual_loan" or product.is_group_loan:
+        raise HTTPException(404, "This product is not available for borrower estimates")
+    return published_loan_quote(db, req.product_id, req.amount, req.term_months)
+
+
+@api_router.post("/loan-assignments/quote", response_model=LoanQuoteResponse)
+def assignment_quote(
+    req: LoanQuoteRequest, db: Session = Depends(get_db),
+    user: User = Depends(require_roles("manager", "admin", "staff")),
+):
+    product = db.get(FinancialProduct, req.product_id)
+    if not product or product.branch_id != user.branch_id:
+        raise HTTPException(404, "Loan product not found")
+    return published_loan_quote(db, req.product_id, req.amount, req.term_months)
 
 
 @api_router.get("/loans")
-def list_loans(db: Session = Depends(get_db)):
-    return db.query(Loan).all()
+def list_loans(
+    db: Session = Depends(get_db),
+    user: User = Depends(require_roles("staff", "manager", "admin")),
+):
+    return db.query(Loan).join(Customer, Loan.customer_id == Customer.id).filter(Customer.branch_id == user.branch_id).all()
 
 
 @api_router.get("/loans/customer/{customer_id}")
-def get_customer_loans(customer_id: str, db: Session = Depends(get_db)):
+def get_customer_loans(
+    customer_id: str, db: Session = Depends(get_db),
+    user: User = Depends(require_roles("customer", "staff", "manager", "admin")),
+):
+    authorize_customer_record(db, user, customer_id)
     return db.query(Loan).filter(Loan.customer_id == customer_id).all()
 
 
 @api_router.post("/loans/applications", response_model=LoanApplicationOut)
-def create_loan_application(req: LoanApplicationCreate, db: Session = Depends(get_db)):
-    app_id = str(uuid.uuid4())
-    app_num = f"APP-2026-{random.randint(100, 999)}"
+def create_loan_application(
+    req: LoanApplicationCreate, db: Session = Depends(get_db),
+    user: User = Depends(require_roles("customer", "staff", "manager")),
+):
+    return save_loan_application(req, db, user, str(uuid.uuid4()))
+
+
+def save_loan_application(req, db, user, app_id, batch_id=None, group_id=None, *, split_total=None):
+    customer = db.get(Customer, req.customer_id)
+    if not customer or (user.role == "customer" and customer.user_id != user.id) or customer.branch_id != user.branch_id:
+        raise HTTPException(404, "Customer not found")
+    product = db.get(FinancialProduct, req.product_id)
+    if not product or product.branch_id != user.branch_id:
+        raise HTTPException(404, "Loan product not found")
+    if user.role == "customer" and (product.category != "individual_loan" or product.is_group_loan):
+        raise HTTPException(422, "Ask your branch about this loan product")
+    pricing = published_loan_quote(db, req.product_id, req.amount_requested, req.term_months)
+    if req.expected_quote and req.expected_quote.model_dump(exclude_none=True) != LoanQuoteResponse.model_validate(pricing).model_dump(exclude_none=True):
+        raise HTTPException(409, "The quote changed. Refresh it before applying.")
+    app_num = f"APP-{ghana_today().year}-{app_id[:12].upper()}"
     loan_app = LoanApplication(
         id=app_id,
         application_number=app_num,
+        assignment_batch_id=batch_id,
+        assignment_group_id=group_id,
+        assignment_group_total_pesewas=split_total,
         customer_id=req.customer_id,
-        customer_name=req.customer_name,
-        customer_phone=req.customer_phone,
-        product_name=req.product_name,
+        customer_name=customer.full_name,
+        customer_phone=customer.phone,
+        product_name=pricing["product_name"],
+        pricing_terms=pricing,
         amount_requested=req.amount_requested,
         term_months=req.term_months,
         purpose=req.purpose,
@@ -341,8 +422,9 @@ def create_loan_application(req: LoanApplicationCreate, db: Session = Depends(ge
 
     audit = AuditEvent(
         id=str(uuid.uuid4()),
-        actor_name=req.customer_name,
-        actor_role="customer",
+        actor_id=user.id,
+        actor_name=user.full_name,
+        actor_role=user.role,
         action="SUBMIT_LOAN_APPLICATION",
         target_entity="LoanApplication",
         target_id=app_id,
@@ -350,92 +432,441 @@ def create_loan_application(req: LoanApplicationCreate, db: Session = Depends(ge
         correlation_id=app_num,
     )
     db.add(audit)
-    db.commit()
-    db.refresh(loan_app)
+    if split_total is None:
+        db.commit()
+        db.refresh(loan_app)
     return loan_app
 
 
+@api_router.get("/loan-assignments/customers")
+def assignment_customers(
+    db: Session = Depends(get_db), user: User = Depends(require_roles("manager", "admin")),
+):
+    return [
+        {"id": customer.id, "name": customer.full_name, "account_number": customer.account_number}
+        for customer in db.query(Customer).filter_by(branch_id=user.branch_id).order_by(Customer.full_name)
+    ]
+
+
+@api_router.get("/loan-assignments/groups")
+def list_assignment_groups(
+    db: Session = Depends(get_db), user: User = Depends(require_roles("manager", "admin")),
+):
+    return db.query(CustomerGroup).filter_by(branch_id=user.branch_id).order_by(CustomerGroup.name).all()
+
+
+@api_router.post("/loan-assignments/groups")
+@api_router.put("/loan-assignments/groups/{group_id}")
+def save_assignment_group(
+    req: CustomerGroupInput, group_id: Optional[str] = None,
+    db: Session = Depends(get_db), user: User = Depends(require_roles("manager", "admin")),
+):
+    name = req.name.strip()
+    if not name:
+        raise HTTPException(422, "Enter a group name")
+    ids = list(dict.fromkeys(req.member_ids))
+    eligible = db.query(Customer).filter(Customer.branch_id == user.branch_id, Customer.id.in_(ids)).count()
+    if eligible != len(ids) or (req.leader_id and req.leader_id not in ids):
+        raise HTTPException(422, "Select valid branch members and a leader from the group")
+    if group_id:
+        group = db.query(CustomerGroup).filter_by(id=group_id, branch_id=user.branch_id).first()
+        if not group:
+            raise HTTPException(404, "Customer group not found")
+    else:
+        group = CustomerGroup(branch_id=user.branch_id)
+        db.add(group)
+    group.name = name
+    group.member_ids = ids
+    group.leader_id = req.leader_id
+    db.commit()
+    db.refresh(group)
+    return group
+
+
+def assignment_id(batch_id, user, customer_id):
+    return str(uuid.uuid5(batch_id, f"{user.branch_id}:{customer_id}"))
+
+
+def submit_group_split(req, db, user):
+    members = req.applications
+    member_ids = [entry.customer_id for entry in members]
+    group_ids = {entry.group_id for entry in members}
+    if len(member_ids) < 2 or len(set(member_ids)) != len(member_ids):
+        raise HTTPException(422, "Select at least two distinct group members")
+    if len(group_ids) != 1 or not next(iter(group_ids)) or len({entry.product_id for entry in members}) != 1:
+        raise HTTPException(422, "Use one saved group and one loan product per split")
+    group_id = next(iter(group_ids))
+    split_id = str(uuid.uuid5(req.batch_id, f"group-split:{user.branch_id}"))
+    payload = {
+        "total": req.group_total_pesewas,
+        "members": [
+            entry.model_dump(mode="json", exclude={"expected_quote", "customer_name", "customer_phone"})
+            for entry in sorted(members, key=lambda member: member.customer_id)
+        ],
+    }
+    fingerprint = hashlib.sha256(json.dumps(payload, sort_keys=True).encode()).hexdigest()
+
+    def saved_result(record):
+        if record.request_fingerprint != fingerprint:
+            raise HTTPException(409, "This batch was already submitted with different allocations")
+        return {"rows": [
+            {"customer_id": customer_id, "application_id": assignment_id(req.batch_id, user, customer_id)}
+            for customer_id in record.customer_ids
+        ]}
+
+    existing = db.get(GroupLoanSplit, split_id)
+    if existing:
+        return saved_result(existing)
+    allocations = [Decimal(str(entry.amount_requested)) * 100 for entry in members]
+    if any(value != value.to_integral_value() for value in allocations) or sum(allocations) != req.group_total_pesewas:
+        raise HTTPException(422, "Member amounts must add up exactly to the group total")
+
+    group = db.query(CustomerGroup).filter_by(id=group_id, branch_id=user.branch_id).first()
+    if not group:
+        raise HTTPException(404, "Saved group not found")
+    errors = []
+    for entry in members:
+        try:
+            if entry.customer_id not in group.member_ids:
+                raise HTTPException(422, "This customer is no longer a member of the selected group")
+            if entry.expected_quote is None:
+                raise HTTPException(422, "Preview the current quote before assigning the product")
+            if not entry.purpose.strip() or entry.monthly_income_estimate < 0:
+                raise HTTPException(422, "Enter a purpose and a nonnegative monthly income")
+            with db.no_autoflush:
+                save_loan_application(entry, db, user, assignment_id(req.batch_id, user, entry.customer_id),
+                                      str(req.batch_id), group_id, split_total=req.group_total_pesewas)
+        except HTTPException as error:
+            errors.append({"customer_id": entry.customer_id, "error": error.detail})
+    if errors:
+        db.rollback()
+        return {"rows": errors}
+
+    record = GroupLoanSplit(id=split_id, request_fingerprint=fingerprint, customer_ids=member_ids)
+    db.add(record)
+    try:
+        db.commit()
+    except IntegrityError as error:
+        db.rollback()
+        existing = db.get(GroupLoanSplit, split_id)
+        if existing:
+            return saved_result(existing)
+        raise HTTPException(409, "Could not save this split as one batch") from error
+    return saved_result(record)
+
+
+@api_router.post("/loan-assignments")
+def submit_loan_assignments(
+    req: LoanAssignmentBatch, db: Session = Depends(get_db),
+    user: User = Depends(require_roles("manager", "admin")),
+):
+    if req.group_total_pesewas is not None:
+        return submit_group_split(req, db, user)
+    if db.get(GroupLoanSplit, str(uuid.uuid5(req.batch_id, f"group-split:{user.branch_id}"))):
+        raise HTTPException(409, "This batch was already submitted as a group split")
+    rows = []
+    seen = set()
+    for entry in req.applications:
+        if entry.customer_id in seen:
+            continue
+        seen.add(entry.customer_id)
+        key = assignment_id(req.batch_id, user, entry.customer_id)
+        existing = db.get(LoanApplication, key)
+        if existing:
+            rows.append({"customer_id": entry.customer_id, "application_id": existing.id})
+            continue
+        try:
+            if entry.expected_quote is None:
+                raise HTTPException(422, "Preview the current quote before assigning the product")
+            if entry.group_id:
+                group = db.query(CustomerGroup).filter_by(id=entry.group_id, branch_id=user.branch_id).first()
+                if not group or entry.customer_id not in group.member_ids:
+                    raise HTTPException(422, "This customer is no longer a member of the selected group")
+            application = save_loan_application(entry, db, user, key, str(req.batch_id), entry.group_id)
+            rows.append({"customer_id": entry.customer_id, "application_id": application.id})
+        except HTTPException as error:
+            db.rollback()
+            rows.append({"customer_id": entry.customer_id, "error": error.detail})
+        except IntegrityError:
+            db.rollback()
+            existing = db.get(LoanApplication, key)
+            rows.append({"customer_id": entry.customer_id, **(
+                {"application_id": key} if existing else {"error": "Could not save this assignment"}
+            )})
+    return {"rows": rows}
+
+
 @api_router.get("/loans/applications", response_model=List[LoanApplicationOut])
-def list_loan_applications(status: Optional[str] = None, db: Session = Depends(get_db)):
-    query = db.query(LoanApplication)
+def list_loan_applications(
+    status: Optional[str] = None,
+    customer_id: Optional[str] = None,
+    db: Session = Depends(get_db),
+    user: User = Depends(require_roles("customer", "staff", "manager", "admin", "super_admin")),
+):
+    query = db.query(LoanApplication).join(Customer, LoanApplication.customer_id == Customer.id)
+    if user.role == "customer":
+        query = query.filter(Customer.user_id == user.id)
+    elif user.role != "super_admin":
+        query = query.filter(Customer.branch_id == user.branch_id)
     if status:
         query = query.filter(LoanApplication.status == status)
+    if customer_id:
+        query = query.filter(LoanApplication.customer_id == customer_id)
     return query.order_by(LoanApplication.submitted_at.desc()).all()
 
 
-@api_router.post("/loans/applications/{application_id}/review")
-def review_loan_application(
-    application_id: str,
-    req: LoanApplicationReviewRequest,
-    db: Session = Depends(get_db)
-):
-    loan_app = db.query(LoanApplication).filter(LoanApplication.id == application_id).first()
-    if not loan_app:
-        raise HTTPException(status_code=404, detail="Loan application not found")
+def application_or_404(db, application_id, user):
+    application = db.get(LoanApplication, application_id)
+    customer = db.get(Customer, application.customer_id) if application else None
+    if not customer or customer.branch_id != user.branch_id or (user.role == "customer" and customer.user_id != user.id):
+        raise HTTPException(404, "Loan application not found")
+    return application
 
-    loan_app.status = req.decision
-    loan_app.reviewed_by = req.reviewed_by
-    loan_app.decision_reason = req.decision_reason
-    loan_app.reviewed_at = datetime.utcnow()
 
-    created_loan_id = None
-    if req.decision == "approved":
-        interest_rate = 15.0
-        interest = loan_app.amount_requested * (interest_rate / 100.0)
-        total_repayable = round(loan_app.amount_requested + interest, 2)
-        created_loan_id = str(uuid.uuid4())
-        new_loan = Loan(
-            id=created_loan_id,
-            loan_number=f"LN-2026-{random.randint(1000, 9999)}",
-            customer_id=loan_app.customer_id,
-            customer_name=loan_app.customer_name,
-            product_name=loan_app.product_name,
-            principal=loan_app.amount_requested,
-            interest_rate_percentage=interest_rate,
-            term_months=loan_app.term_months,
-            total_repayable=total_repayable,
-            total_paid=0.0,
-            outstanding_balance=total_repayable,
-            status="active",
-            purpose=loan_app.purpose,
-            disbursed_at=datetime.utcnow(),
-        )
-        db.add(new_loan)
-
-    audit = AuditEvent(
-        id=str(uuid.uuid4()),
-        actor_name=req.reviewed_by,
-        actor_role="manager",
-        action=f"LOAN_APPLICATION_{req.decision.upper()}",
+def application_audit(db, application, user, action, details):
+    db.add(AuditEvent(
+        actor_id=user.id,
+        actor_name=user.full_name,
+        actor_role=user.role,
+        action=action,
         target_entity="LoanApplication",
-        target_id=application_id,
-        details=f"Manager {req.reviewed_by} marked {loan_app.application_number} as {req.decision}. Reason: {req.decision_reason or 'Policy criteria'}",
-        correlation_id=loan_app.application_number,
-    )
-    db.add(audit)
-    db.commit()
+        target_id=application.id,
+        details=details,
+        correlation_id=application.application_number,
+    ))
+
+
+def application_transition(db, application, allowed_statuses, changes):
+    updated = db.query(LoanApplication).filter(
+        LoanApplication.id == application.id,
+        LoanApplication.status.in_(allowed_statuses),
+        LoanApplication.reviewed_at == application.reviewed_at,
+    ).update(changes, synchronize_session=False)
+    if updated != 1:
+        raise HTTPException(409, "The application changed. Refresh it and try again.")
+
+
+def legacy_pricing(application):
+    principal = money(application.amount_requested)
+    interest = money(principal * 15 / 100)
+    total = principal + interest
+    months = application.term_months
     return {
-        "status": "success",
-        "decision": req.decision,
-        "application_id": application_id,
-        "loan_id": created_loan_id,
+        "product_id": "legacy",
+        "product_name": application.product_name,
+        "principal": float(principal),
+        "term_months": months,
+        "interest_rate": 0.15,
+        "interest_calc_method": "legacy_flat_for_term",
+        "total_interest": float(interest),
+        "processing_fee": 0.0,
+        "total_repayable": float(total),
+        "repayment_frequency": "monthly",
+        "installments": [float(installment_share(total, months, index)) for index in range(months)],
     }
 
 
+@api_router.post("/loans/applications/{application_id}/review", response_model=LoanApplicationOut)
+def review_loan_application(
+    application_id: str, req: LoanApplicationReviewRequest, db: Session = Depends(get_db),
+    user: User = Depends(require_roles("manager")),
+):
+    application = application_or_404(db, application_id, user)
+    if req.decision not in {"approved", "rejected"}:
+        raise HTTPException(422, "Choose approved or rejected")
+    changes = {
+        "reviewed_by": user.full_name,
+        "decision_reason": req.decision_reason,
+        "reviewed_at": datetime.utcnow(),
+    }
+    if req.decision == "approved":
+        if application.amount_requested > settings.MANAGER_APPROVAL_LIMIT_GHS:
+            raise HTTPException(403, "This loan exceeds the branch manager approval limit")
+        if not req.disbursement_date or req.disbursement_date < ghana_today():
+            raise HTTPException(422, "Choose a disbursement date of today or later")
+        allowed = {"under_review", "offer_ready", "offer_accepted"}
+        pricing = application.pricing_terms or legacy_pricing(application)
+        if pricing.get("pricing_inputs"):
+            pricing = recalculate(pricing, req.disbursement_date)
+        offer = build_offer(pricing, req.disbursement_date)
+        changes.update(status="offer_ready", offer=offer, pricing_terms={**pricing, "estimated_apr": offer["estimated_apr"]})
+        action = "LOAN_OFFER_ISSUED"
+    else:
+        allowed = {"under_review"}
+        changes["status"] = "rejected"
+        action = "LOAN_APPLICATION_REJECTED"
+    application_transition(db, application, allowed, changes)
+    application_audit(db, application, user, action, req.decision_reason or "Policy criteria")
+    db.commit()
+    db.refresh(application)
+    return application
+
+
+@api_router.post("/loans/applications/{application_id}/accept-offer", response_model=LoanApplicationOut)
+def accept_loan_offer(
+    application_id: str, req: LoanOfferAcceptance, db: Session = Depends(get_db),
+    user: User = Depends(require_roles("customer")),
+):
+    application = application_or_404(db, application_id, user)
+    if application.customer_id != req.customer_id:
+        raise HTTPException(404, "Loan application not found")
+    offer = application.offer
+    if not offer or offer["id"] != req.offer_id:
+        raise HTTPException(409, "This offer has changed. Review the latest offer.")
+    if application.status in {"offer_accepted", "disbursed"}:
+        return application
+    if date.fromisoformat(offer["disbursement_date"]) < ghana_today():
+        raise HTTPException(409, "This offer has expired. Ask the branch for an updated offer.")
+    signed_offer = {**offer, "accepted_at": datetime.utcnow().isoformat() + "Z"}
+    application_transition(db, application, {"offer_ready"}, {"status": "offer_accepted", "offer": signed_offer})
+    application_audit(db, application, user, "LOAN_OFFER_ACCEPTED", offer["id"])
+    db.commit()
+    db.refresh(application)
+    return application
+
+
+@api_router.post("/loans/applications/{application_id}/disburse", response_model=LoanApplicationOut)
+def disburse_loan(
+    application_id: str, req: LoanDisbursementRequest, db: Session = Depends(get_db),
+    user: User = Depends(require_roles("manager")),
+):
+    application = application_or_404(db, application_id, user)
+    offer = application.offer
+    reference = req.payment_reference.strip()
+    if not reference:
+        raise HTTPException(422, "Enter the confirmed payment reference")
+    if not offer or offer["id"] != req.offer_id:
+        raise HTTPException(409, "This offer has changed. Refresh the application.")
+    if application.status == "disbursed" and offer.get("payment_reference") == reference:
+        return application
+    if not offer["accepted_at"] or application.status != "offer_accepted":
+        raise HTTPException(409, "The customer must accept the offer before disbursement")
+    if date.fromisoformat(offer["disbursement_date"]) != ghana_today():
+        raise HTTPException(409, "Confirm on the agreed disbursement date. Issue an updated offer if the date changes.")
+
+    pricing = application.pricing_terms
+    loan_id = str(uuid.uuid4())
+    disbursed_offer = {**offer, "loan_id": loan_id, "payment_reference": reference}
+    application_transition(db, application, {"offer_accepted"}, {"status": "disbursed", "offer": disbursed_offer})
+    db.add(Loan(
+        id=loan_id,
+        loan_number=f"LN-{ghana_today().year}-{loan_id[:8].upper()}",
+        customer_id=application.customer_id,
+        customer_name=application.customer_name,
+        product_name=application.product_name,
+        principal=pricing["principal"],
+        interest_rate_percentage=round((pricing["interest_rate"] or 0) * 100, 8),
+        pricing_terms={**pricing, "schedule": offer["schedule"]},
+        term_months=application.term_months,
+        total_repayable=pricing["total_repayable"],
+        total_paid=0.0,
+        outstanding_balance=pricing["total_repayable"],
+        status="active",
+        purpose=application.purpose,
+        disbursed_at=datetime.utcnow(),
+    ))
+    entry_id = str(uuid.uuid4())
+    principal_pesewas = int(money(pricing["principal"]) * 100)
+    db.add(JournalEntry(
+        id=entry_id, reference=f"LOAN-DISB-{reference}", source_type="loan_disbursement",
+        description=f"Confirmed disbursement for {application.application_number}",
+    ))
+    db.add_all([
+        JournalLine(entry_id=entry_id, account_name="Loan Principal Receivable", debit_pesewas=principal_pesewas),
+        JournalLine(entry_id=entry_id, account_name="Disbursement Clearing", credit_pesewas=principal_pesewas),
+    ])
+    application_audit(db, application, user, "LOAN_DISBURSED", reference)
+    try:
+        db.commit()
+    except IntegrityError as error:
+        db.rollback()
+        raise HTTPException(409, "This payment reference has already been used") from error
+    db.refresh(application)
+    return application
+
+
+def authorize_customer_record(db, user, customer_id):
+    customer = db.get(Customer, customer_id)
+    if not customer or customer.branch_id != user.branch_id or (user.role == "customer" and customer.user_id != user.id):
+        raise HTTPException(404, "Customer record not found")
+    if user.role == "field_officer" and customer.assigned_officer_id != user.id:
+        raise HTTPException(404, "Customer is not assigned to you")
+    return customer
+
+
+def loan_installments(loan, as_of):
+    terms = loan.pricing_terms or {}
+    unapplied = money(loan.total_paid)
+    installments = []
+    for item in terms.get("schedule", []):
+        due = money(item["amount"])
+        paid = min(due, unapplied)
+        unapplied -= paid
+        status = "paid" if paid == due else "overdue" if item["due_date"] < as_of.isoformat() else "upcoming"
+        installments.append({**item, "paid": float(paid), "remaining": float(due - paid), "status": status})
+
+    return installments
+
+
+@api_router.get("/loans/{loan_id}/statement")
+def loan_statement(
+    loan_id: str, customer_id: str, db: Session = Depends(get_db),
+    user: User = Depends(require_roles("customer", "staff", "manager", "admin")),
+):
+    authorize_customer_record(db, user, customer_id)
+    loan = db.query(Loan).filter_by(id=loan_id, customer_id=customer_id).first()
+    if not loan:
+        raise HTTPException(404, "Loan not found")
+    installments = loan_installments(loan, ghana_today())
+    payments = db.query(Collection).filter_by(account_id=loan.id, collection_type="repayment").order_by(
+        Collection.timestamp, Collection.id
+    ).all()
+    return {
+        "loan_number": loan.loan_number,
+        "total_paid": loan.total_paid,
+        "outstanding_balance": loan.outstanding_balance,
+        "installments": installments,
+        "payments": [
+            {"reference": item.reference, "amount": item.amount, "timestamp": item.timestamp, "status": item.status}
+            for item in payments
+        ],
+    }
+
+
+def apply_loan_payment(db, loan, amount):
+    payment = money(amount)
+    if payment <= 0 or payment != Decimal(str(amount)):
+        raise HTTPException(422, "Enter a positive repayment with up to two decimal places")
+    outstanding = money(loan.outstanding_balance)
+    if payment > outstanding or loan.status not in {"active", "in_arrears", "overdue"}:
+        raise HTTPException(422, "The repayment exceeds the balance or the loan is closed")
+    remaining = outstanding - payment
+    updated = db.query(Loan).filter_by(
+        id=loan.id, outstanding_balance=loan.outstanding_balance, total_paid=loan.total_paid, status=loan.status
+    ).update({
+        "total_paid": float(money(loan.total_paid) + payment),
+        "outstanding_balance": float(remaining),
+        "status": "completed" if not remaining else loan.status,
+    })
+    if updated != 1:
+        raise HTTPException(409, "The loan balance changed. Refresh it before posting the repayment.")
+
+
 @api_router.post("/loans/{loan_id}/repay")
-def repay_loan(loan_id: str, req: LoanRepayRequest, db: Session = Depends(get_db)):
+def repay_loan(
+    loan_id: str, req: LoanRepayRequest, db: Session = Depends(get_db),
+    user: User = Depends(require_roles("customer", "staff", "manager")),
+):
+    if user.role == "customer":
+        raise HTTPException(403, "Customer repayments require a verified payment")
     loan = db.query(Loan).filter(Loan.id == loan_id).first()
     if not loan:
         raise HTTPException(status_code=404, detail="Loan not found")
-    if req.amount <= 0:
-        raise HTTPException(status_code=400, detail="Repayment must be positive")
+    authorize_customer_record(db, user, loan.customer_id)
 
-    loan.total_paid = round(loan.total_paid + req.amount, 2)
-    loan.outstanding_balance = max(0.0, round(loan.outstanding_balance - req.amount, 2))
-    if loan.outstanding_balance == 0:
-        loan.status = "completed"
+    apply_loan_payment(db, loan, req.amount)
 
-    ref = f"REP-2026-{random.randint(1000, 9999)}"
+    ref = f"REP-{ghana_today().year}-{uuid.uuid4().hex[:12].upper()}"
     col = Collection(
         id=str(uuid.uuid4()),
         reference=ref,
@@ -455,8 +886,9 @@ def repay_loan(loan_id: str, req: LoanRepayRequest, db: Session = Depends(get_db
 
     audit = AuditEvent(
         id=str(uuid.uuid4()),
-        actor_name=req.payer_name,
-        actor_role="customer",
+        actor_id=user.id,
+        actor_name=user.full_name,
+        actor_role=user.role,
         action="LOAN_REPAYMENT",
         target_entity="Loan",
         target_id=loan_id,
@@ -477,15 +909,73 @@ def repay_loan(loan_id: str, req: LoanRepayRequest, db: Session = Depends(get_db
 
 # ── 5. Field Officer Specific Endpoints ──────────────────────────────────────
 
+def cash_amount(value):
+    amount = money(value)
+    if amount <= 0 or amount != Decimal(str(value)):
+        raise HTTPException(422, "Enter a positive amount with up to two decimal places")
+    return amount
+
+
+def cash_reference(prefix, user, request_id):
+    identifier = uuid.uuid5(request_id, f"{prefix}:{user.id}") if request_id else uuid.uuid4()
+    return f"{prefix}-{identifier.hex.upper()}"
+
+
+def existing_cash_receipt(db, reference, account_id, amount):
+    item = db.query(Collection).filter_by(reference=reference).first()
+    if item and (item.account_id != account_id or money(item.amount) != amount):
+        raise HTTPException(409, "This receipt reference was already used for different payment details")
+    return item
+
+
+def increment_savings(db, account_id, amount):
+    db.query(SavingsAccount).filter_by(id=account_id).update({
+        SavingsAccount.confirmed_balance: func.round(cast(SavingsAccount.confirmed_balance + float(amount), Numeric), 2),
+    })
+
+
+def post_cash_receipt(db, reference, user, customer, account_id, amount, kind, method, status, location):
+    receipt = Collection(
+        id=str(uuid.uuid4()), reference=reference, customer_id=customer.id, customer_name=customer.full_name,
+        account_id=account_id, amount=float(amount), currency="GHS", collection_type=kind,
+        collection_method=method, officer_id=user.id, officer_name=user.full_name, status=status, location=location,
+    )
+    db.add(receipt)
+    db.add(AuditEvent(
+        actor_id=user.id, actor_name=user.full_name, actor_role=user.role, action="RECORD_CASH_RECEIPT",
+        target_entity="Collection", target_id=receipt.id, details=f"{kind} cash received: GHS {amount}",
+        correlation_id=reference,
+    ))
+    return receipt
+
+
+def add_cash_journal(db, reference, source, debit, credit, amount):
+    entry = JournalEntry(id=str(uuid.uuid4()), reference=reference, source_type=source, description=source)
+    db.add(entry)
+    pesewas = int(amount * 100)
+    db.add_all([
+        JournalLine(entry_id=entry.id, account_name=debit, debit_pesewas=pesewas),
+        JournalLine(entry_id=entry.id, account_name=credit, credit_pesewas=pesewas),
+    ])
+    return entry
+
+
+def today_receipts(db, user):
+    start = datetime.combine(ghana_today(), time.min)
+    return db.query(Collection).filter(
+        Collection.officer_id == user.id,
+        Collection.timestamp >= start,
+        Collection.timestamp < start + timedelta(days=1),
+    ).order_by(Collection.timestamp.desc())
+
+
 @api_router.get("/field/assigned-customers", response_model=List[FieldAssignedCustomerOut])
 def get_assigned_customers(
     officer_id: Optional[str] = None,
-    db: Session = Depends(get_db)
+    db: Session = Depends(get_db),
+    user: User = Depends(require_roles("field_officer")),
 ):
-    query = db.query(Customer)
-    if officer_id:
-        query = query.filter(Customer.assigned_officer_id == officer_id)
-    customers = query.all()
+    customers = db.query(Customer).filter_by(branch_id=user.branch_id, assigned_officer_id=user.id).all()
 
     results = []
     for c in customers:
@@ -522,134 +1012,83 @@ def get_assigned_customers(
 @api_router.get("/field/collections/today", response_model=List[CollectionOut])
 def get_today_collections(
     officer_id: Optional[str] = None,
-    db: Session = Depends(get_db)
+    db: Session = Depends(get_db),
+    user: User = Depends(require_roles("field_officer")),
 ):
-    query = db.query(Collection)
-    if officer_id:
-        query = query.filter(Collection.officer_id == officer_id)
-    return query.order_by(Collection.timestamp.desc()).all()
+    return today_receipts(db, user).all()
 
 
 @api_router.post("/field/collections", response_model=CollectionOut)
 def record_field_collection(
     req: FieldCollectionCreate,
-    db: Session = Depends(get_db)
+    db: Session = Depends(get_db),
+    user: User = Depends(require_roles("field_officer")),
 ):
-    if req.amount <= 0:
-        raise HTTPException(status_code=400, detail="Collection amount must be greater than zero")
-
-    ref = f"COL-2026-{random.randint(1000, 9999)}"
-    col_id = str(uuid.uuid4())
-
-    col = Collection(
-        id=col_id,
-        reference=ref,
-        customer_id=req.customer_id,
-        customer_name=req.customer_name,
-        account_id=req.account_id,
-        amount=req.amount,
-        currency="GHS",
-        collection_type=req.collection_type,
-        collection_method="cash",
-        officer_id=req.officer_id,
-        officer_name=req.officer_name,
-        status="pending_reconciliation",
-        location=req.location or "Accra Field",
-        timestamp=datetime.utcnow(),
-    )
-    db.add(col)
-
-    if req.collection_type == "susu":
-        sav = db.query(SavingsAccount).filter(
-            (SavingsAccount.id == req.account_id) | (SavingsAccount.customer_id == req.customer_id)
-        ).first()
-        if sav:
-            sav.confirmed_balance = round(sav.confirmed_balance + req.amount, 2)
-
-    audit = AuditEvent(
-        id=str(uuid.uuid4()),
-        actor_id=req.officer_id,
-        actor_name=req.officer_name,
-        actor_role="field_officer",
-        action="RECORD_FIELD_SUSU_COLLECTION",
-        target_entity="Collection",
-        target_id=col_id,
-        details=f"Field officer collected cash GH₵ {req.amount:,.2f} ({req.collection_type}) from {req.customer_name}. Ref: {ref}",
-        correlation_id=ref,
-    )
-    db.add(audit)
-    db.commit()
-    db.refresh(col)
-    return col
+    customer = authorize_customer_record(db, user, req.customer_id)
+    if req.collection_type != "susu":
+        raise HTTPException(422, "Use loan repayment to record a loan payment")
+    account = db.query(SavingsAccount).filter_by(id=req.account_id, customer_id=customer.id, status="active").first()
+    if not account:
+        raise HTTPException(404, "Active savings account not found for this customer")
+    amount = cash_amount(req.amount)
+    reference = cash_reference("COL", user, req.request_id)
+    existing = existing_cash_receipt(db, reference, account.id, amount)
+    if existing:
+        return existing
+    increment_savings(db, account.id, amount)
+    receipt = post_cash_receipt(db, reference, user, customer, account.id, amount, "susu", "cash",
+                                "pending_reconciliation", req.location)
+    add_cash_journal(db, reference, "FIELD_COLLECTION", "Field Cash Clearing", "Customer Savings Liability", amount)
+    try:
+        db.commit()
+    except IntegrityError:
+        db.rollback()
+        existing = existing_cash_receipt(db, reference, account.id, amount)
+        if existing:
+            return existing
+        raise
+    db.refresh(receipt)
+    return receipt
 
 
 @api_router.post("/field/repayments", response_model=CollectionOut)
 def record_field_repayment(
     req: FieldRepaymentCreate,
-    db: Session = Depends(get_db)
+    db: Session = Depends(get_db),
+    user: User = Depends(require_roles("field_officer")),
 ):
-    if req.amount <= 0:
-        raise HTTPException(status_code=400, detail="Repayment amount must be greater than zero")
-
-    loan = db.query(Loan).filter(
-        (Loan.id == req.loan_id) | (Loan.customer_id == req.customer_id)
-    ).first()
-
+    customer = authorize_customer_record(db, user, req.customer_id)
+    loan = db.query(Loan).filter_by(id=req.loan_id, customer_id=customer.id).first()
     if not loan:
-        raise HTTPException(status_code=404, detail="Active loan record not found for this customer")
-
-    ref = f"COL-2026-REP-{random.randint(1000, 9999)}"
-    col_id = str(uuid.uuid4())
-
-    col = Collection(
-        id=col_id,
-        reference=ref,
-        customer_id=req.customer_id,
-        customer_name=req.customer_name,
-        account_id=loan.id,
-        amount=req.amount,
-        currency="GHS",
-        collection_type="repayment",
-        collection_method="cash",
-        officer_id=req.officer_id,
-        officer_name=req.officer_name,
-        status="pending_reconciliation",
-        location=req.location or "Accra Field",
-        timestamp=datetime.utcnow(),
-    )
-    db.add(col)
-
-    loan.total_paid = round(loan.total_paid + req.amount, 2)
-    loan.outstanding_balance = max(0.0, round(loan.outstanding_balance - req.amount, 2))
-    if loan.outstanding_balance == 0:
-        loan.status = "completed"
-
-    audit = AuditEvent(
-        id=str(uuid.uuid4()),
-        actor_id=req.officer_id,
-        actor_name=req.officer_name,
-        actor_role="field_officer",
-        action="RECORD_FIELD_LOAN_REPAYMENT",
-        target_entity="Collection",
-        target_id=col_id,
-        details=f"Collected loan cash repayment GH₵ {req.amount:,.2f} from {req.customer_name}. Outstanding: GH₵ {loan.outstanding_balance:,.2f}. Ref: {ref}",
-        correlation_id=ref,
-    )
-    db.add(audit)
-    db.commit()
-    db.refresh(col)
-    return col
+        raise HTTPException(404, "Loan not found for this customer")
+    amount = cash_amount(req.amount)
+    reference = cash_reference("COL-REP", user, req.request_id)
+    existing = existing_cash_receipt(db, reference, loan.id, amount)
+    if existing:
+        return existing
+    apply_loan_payment(db, loan, req.amount)
+    receipt = post_cash_receipt(db, reference, user, customer, loan.id, amount, "repayment", "cash",
+                                "pending_reconciliation", req.location)
+    add_cash_journal(db, reference, "FIELD_REPAYMENT", "Field Cash Clearing", "Loan Repayment Clearing", amount)
+    try:
+        db.commit()
+    except IntegrityError:
+        db.rollback()
+        existing = existing_cash_receipt(db, reference, loan.id, amount)
+        if existing:
+            return existing
+        raise
+    db.refresh(receipt)
+    return receipt
 
 
 @api_router.get("/field/daily-summary", response_model=FieldDailySummaryOut)
 def get_field_daily_summary(
     officer_id: Optional[str] = None,
-    db: Session = Depends(get_db)
+    db: Session = Depends(get_db),
+    user: User = Depends(require_roles("field_officer")),
 ):
-    query = db.query(Collection)
-    if officer_id:
-        query = query.filter(Collection.officer_id == officer_id)
-    receipts = query.order_by(Collection.timestamp.desc()).all()
+    receipts = today_receipts(db, user).all()
 
     susu_total = sum(c.amount for c in receipts if c.collection_type == "susu")
     repayment_total = sum(c.amount for c in receipts if c.collection_type == "repayment")
@@ -665,9 +1104,9 @@ def get_field_daily_summary(
         receipts_count=len(receipts),
         susu_count=susu_count,
         repayment_count=repayment_count,
-        date=str(date.today()),
-        officer_id=officer_id or "u0000001-f001-f001-f001-000000000001",
-        officer_name="Kwame Osei Mensah",
+        date=str(ghana_today()),
+        officer_id=user.id,
+        officer_name=user.full_name,
         receipts=receipts,
     )
 
@@ -675,135 +1114,208 @@ def get_field_daily_summary(
 # ── 6. Manager Reconciliation to General Ledger ──────────────────────────────
 
 @api_router.post("/manager/reconcile-batch")
-def reconcile_manager_batch(req: BatchReconcileRequest, db: Session = Depends(get_db)):
-    pending = db.query(Collection).filter(Collection.status == "pending_reconciliation").all()
-    count = len(pending)
-    total_amt = sum(c.amount for c in pending)
-    for c in pending:
-        c.status = "reconciled"
+def reconcile_manager_batch(req: BatchReconcileRequest, db: Session = Depends(get_db),
+    user: User = Depends(require_roles("manager")),
+):
+    reference = cash_reference("HANDOVER", user, req.request_id)
+    amount = cash_amount(req.cash_received)
+    receipt_ids = sorted(set(req.receipt_ids))
+    signature = hashlib.sha256(json.dumps([receipt_ids, str(amount)]).encode()).hexdigest()
 
-    je_id = str(uuid.uuid4())
-    ref = f"JE-2026-REC-{random.randint(1000, 9999)}"
-    journal = JournalEntry(
-        id=je_id,
-        reference=ref,
-        source_type="COLLECTION_RECONCILIATION",
-        description=f"Batch reconciliation by {req.manager_name} ({count} receipts, GH₵ {total_amt:,.2f})",
-        is_balanced=True,
-    )
+    def result():
+        return {"status": "success", "reference": reference, "reconciled_count": len(receipt_ids), "total_amount": float(amount)}
+
+    existing = db.query(JournalEntry).filter_by(reference=reference).first()
+    if existing:
+        if existing.description != signature:
+            raise HTTPException(409, "This handover reference was already used for a different batch")
+        return result()
+    pending = db.query(Collection).join(Customer, Collection.customer_id == Customer.id).filter(
+        Customer.branch_id == user.branch_id, Collection.id.in_(receipt_ids),
+        Collection.status == "pending_reconciliation", Collection.collection_method == "cash",
+    ).all()
+    if len(pending) != len(receipt_ids):
+        raise HTTPException(409, "The receipt list changed. Refresh it before confirming cash.")
+    if sum(money(item.amount) for item in pending) != amount:
+        raise HTTPException(422, "Cash received must match the receipt total")
+    changed = db.query(Collection).filter(
+        Collection.id.in_(receipt_ids), Collection.status == "pending_reconciliation",
+    ).update({"status": "reconciled"}, synchronize_session=False)
+    if changed != len(receipt_ids):
+        db.rollback()
+        existing = db.query(JournalEntry).filter_by(reference=reference).first()
+        if existing and existing.description == signature:
+            return result()
+        raise HTTPException(409, "The receipt list changed. Refresh it before confirming cash.")
+    journal = JournalEntry(id=str(uuid.uuid4()), reference=reference, source_type="CASH_HANDOVER", description=signature)
     db.add(journal)
-
-    # Balanced debit / credit lines
-    pesewas = int(round(total_amt * 100))
-    line1 = JournalLine(id=str(uuid.uuid4()), entry_id=je_id, account_name="Cash in Vault (1010)", debit_pesewas=pesewas, credit_pesewas=0)
-    line2 = JournalLine(id=str(uuid.uuid4()), entry_id=je_id, account_name="Customer Susu Liability (2010)", debit_pesewas=0, credit_pesewas=pesewas)
-    db.add(line1)
-    db.add(line2)
-
-    audit = AuditEvent(
-        id=str(uuid.uuid4()),
-        actor_name=req.manager_name,
-        actor_role="manager",
-        action="POST_BATCH_RECONCILIATION",
-        target_entity="JournalEntry",
-        target_id=je_id,
-        details=f"Posted reconciled batch {ref}: GH₵ {total_amt:,.2f} across {count} receipts. Balanced with vault.",
-        correlation_id=ref,
-    )
-    db.add(audit)
-    db.commit()
-    return {
-        "status": "success",
-        "reference": ref,
-        "reconciled_count": count,
-        "total_amount": total_amt,
+    db.add(JournalLine(entry_id=journal.id, account_name="Cash in Vault", debit_pesewas=int(amount * 100)))
+    ledger_refs = {
+        ref for (ref,) in db.query(JournalEntry.reference).filter(JournalEntry.reference.in_([item.reference for item in pending]))
     }
+    credits = {}
+    for item in pending:
+        account = "Field Cash Clearing" if item.reference in ledger_refs else (
+            "Loan Repayment Clearing" if item.collection_type == "repayment" else "Customer Savings Liability"
+        )
+        credits[account] = credits.get(account, 0) + int(money(item.amount) * 100)
+    db.add_all([JournalLine(entry_id=journal.id, account_name=account, credit_pesewas=value) for account, value in credits.items()])
+    db.add(AuditEvent(
+        actor_id=user.id, actor_name=user.full_name, actor_role=user.role, action="CONFIRM_CASH_HANDOVER",
+        target_entity="JournalEntry", target_id=journal.id, correlation_id=reference,
+        details=f"Received GHS {amount} for {len(receipt_ids)} receipts. {req.notes or ''}".strip(),
+    ))
+    db.commit()
+    return result()
 
-
-# ── 7. Users & Staff CRUD ─────────────────────────────────────────────────────
 
 @api_router.get("/users", response_model=List[UserBase])
-def list_users(role: Optional[str] = None, db: Session = Depends(get_db)):
+def list_users(role: Optional[str] = None, db: Session = Depends(get_db),
+    user: User = Depends(require_roles("manager", "admin", "super_admin")),
+):
     query = db.query(User)
+    if user.role != "super_admin":
+        query = query.filter(User.branch_id == user.branch_id, User.role != "super_admin")
     if role:
         query = query.filter(User.role == role)
     return query.all()
 
 
 @api_router.post("/users", response_model=UserBase)
-def create_user(req: UserCreate, db: Session = Depends(get_db)):
+def create_user(req: UserCreate, db: Session = Depends(get_db),
+    user: User = Depends(require_roles("admin", "super_admin")),
+):
+    actor = user
+    allowed = {"field_officer", "staff", "manager"} if actor.role == "admin" else {"field_officer", "staff", "manager", "admin"}
+    if req.role not in allowed:
+        raise HTTPException(403, "You cannot create a user with that role")
+    if db.query(User).filter_by(identifier=req.identifier).first():
+        raise HTTPException(409, "An account already uses that sign-in identifier")
     u_id = str(uuid.uuid4())
     user = User(
         id=u_id,
         identifier=req.identifier,
         full_name=req.full_name,
         role=req.role,
-        branch_id=req.branch_id,
+        branch_id=actor.branch_id,
         is_active=True,
     )
     db.add(user)
+    db.add(AuditEvent(
+        actor_id=actor.id, actor_name=actor.full_name, actor_role=actor.role, action="CREATE_STAFF_ACCOUNT",
+        target_entity="User", target_id=user.id, details=f"Created {user.role} account", correlation_id=user.id,
+    ))
     db.commit()
     db.refresh(user)
     return user
 
 
 @api_router.patch("/users/{user_id}/toggle-active")
-def toggle_user_active(user_id: str, db: Session = Depends(get_db)):
-    user = db.query(User).filter(User.id == user_id).first()
-    if not user:
-        raise HTTPException(status_code=404, detail="User not found")
-    user.is_active = not user.is_active
+def toggle_user_active(user_id: str, db: Session = Depends(get_db),
+    user: User = Depends(require_roles("admin", "super_admin")),
+):
+    target = db.get(User, user_id)
+    if not target or target.branch_id != user.branch_id:
+        raise HTTPException(404, "User not found")
+    if target.id == user.id or target.role == "super_admin" or (user.role == "admin" and target.role == "admin"):
+        raise HTTPException(403, "You cannot change access for this user")
+    target.is_active = not target.is_active
+    db.add(AuditEvent(
+        actor_id=user.id, actor_name=user.full_name, actor_role=user.role, action="SET_STAFF_ACCESS",
+        target_entity="User", target_id=target.id, details="Access enabled" if target.is_active else "Access disabled",
+        correlation_id=target.id,
+    ))
     db.commit()
-    return {"status": "ok", "user_id": user.id, "is_active": user.is_active}
+    return {"status": "ok", "user_id": target.id, "is_active": target.is_active}
 
 
 # ── 8. Collections & Reconciliation General Endpoints ────────────────────────
 
 @api_router.get("/collections")
-def list_collections(db: Session = Depends(get_db)):
-    return db.query(Collection).order_by(Collection.timestamp.desc()).all()
+def list_collections(db: Session = Depends(get_db),
+    user: User = Depends(require_roles("customer", "staff", "manager", "admin")),
+):
+    query = db.query(Collection).join(Customer, Collection.customer_id == Customer.id).filter(Customer.branch_id == user.branch_id)
+    if user.role == "customer":
+        query = query.filter(Customer.user_id == user.id)
+    return query.order_by(Collection.timestamp.desc()).all()
 
 
 @api_router.post("/collections")
-def create_collection(req: CollectionCreate, db: Session = Depends(get_db)):
-    ref = f"COL-2026-1124-{random.randint(100, 999)}"
-    col_id = str(uuid.uuid4())
-    col = Collection(
-        id=col_id,
-        reference=ref,
-        customer_id=req.customer_id,
-        customer_name=req.customer_name,
-        account_id=req.account_id,
-        amount=req.amount,
-        currency="GHS",
-        collection_type="susu",
-        collection_method="cash",
-        officer_id=req.officer_id,
-        officer_name=req.officer_name,
-        status="pending_reconciliation",
-        location=req.location or "Accra Field",
-    )
-    db.add(col)
-    db.commit()
-    return col
+def create_collection(req: CollectionCreate, db: Session = Depends(get_db),
+    user: User = Depends(require_roles("field_officer")),
+):
+    return record_field_collection(FieldCollectionCreate(
+        **req.model_dump(), collection_type="susu",
+    ), db, user)
 
-
-# ── 9. Audit Events ──────────────────────────────────────────────────────────
 
 @api_router.get("/audit-events", response_model=List[AuditEventOut])
-def list_audit_events(db: Session = Depends(get_db)):
+def list_audit_events(db: Session = Depends(get_db),
+    user: User = Depends(require_roles("super_admin")),
+):
     return db.query(AuditEvent).order_by(AuditEvent.timestamp.desc()).all()
 
 
 # ── 10. Reports & Institutional Stats ────────────────────────────────────────
 
+@api_router.get("/reports/loan-collections")
+def loan_collections_report(
+    db: Session = Depends(get_db),
+    user: User = Depends(require_roles("manager", "admin")),
+):
+    today = ghana_today()
+    rows = []
+    due_today = Decimal(0)
+    overdue = Decimal(0)
+    without_schedule = 0
+    active_loans = db.query(Loan).join(Customer, Loan.customer_id == Customer.id).filter(
+        Customer.branch_id == user.branch_id, Loan.outstanding_balance > 0
+    )
+    for loan in active_loans:
+        schedule = loan_installments(loan, today)
+        if not schedule:
+            without_schedule += 1
+        for installment in schedule:
+            due_date = date.fromisoformat(installment["due_date"])
+            remaining = money(installment["remaining"])
+            if due_date > today or not remaining:
+                continue
+            if due_date == today:
+                due_today += remaining
+            else:
+                overdue += remaining
+            rows.append({
+                "loan_id": loan.id,
+                "loan_number": loan.loan_number,
+                "customer_name": loan.customer_name,
+                "product_name": loan.product_name,
+                "due_date": installment["due_date"],
+                "days_overdue": (today - due_date).days,
+                "amount_due": float(remaining),
+            })
+    return {
+        "as_of": today.isoformat(),
+        "due_today": float(due_today),
+        "overdue": float(overdue),
+        "loans_without_schedule": without_schedule,
+        "installments": sorted(rows, key=lambda row: (row["due_date"], row["loan_number"])),
+    }
+
+
 @api_router.get("/reports/daily-summary")
-def get_daily_summary(db: Session = Depends(get_db)):
-    collections = db.query(Collection).all()
+def get_daily_summary(db: Session = Depends(get_db),
+    user: User = Depends(require_roles("manager", "admin")),
+):
+    start = datetime.combine(ghana_today(), time.min)
+    collections = db.query(Collection).join(Customer, Collection.customer_id == Customer.id).filter(
+        Customer.branch_id == user.branch_id, Collection.timestamp >= start,
+        Collection.timestamp < start + timedelta(days=1),
+    ).all()
     total_amount = sum(c.amount for c in collections)
     return {
         "branch": "Accra Central Branch",
-        "date": "2026-11-24",
+        "date": ghana_today().isoformat(),
         "total_collections_ghs": total_amount,
         "collections_count": len(collections),
         "status": "online_single_branch",
@@ -811,9 +1323,11 @@ def get_daily_summary(db: Session = Depends(get_db)):
 
 
 @api_router.get("/governance/stats")
-def get_governance_stats(db: Session = Depends(get_db)):
+def get_governance_stats(db: Session = Depends(get_db),
+    user: User = Depends(require_roles("super_admin")),
+):
     customer_count = db.query(Customer).count()
-    loan_count = db.query(Loan).count()
+    loan_count = db.query(Loan).filter(Loan.outstanding_balance > 0).count()
     collection_count = db.query(Collection).count()
     audit_count = db.query(AuditEvent).count()
     return {
@@ -828,128 +1342,14 @@ def get_governance_stats(db: Session = Depends(get_db)):
 # ── 11. Paystack Mobile Money Contribution Gateway ───────────────────────────
 
 @api_router.post("/payments/paystack/initialize")
-def initialize_paystack_momo(req: PaystackChargeInitRequest):
-    if req.amount <= 0:
-        raise HTTPException(status_code=400, detail="Contribution amount must be greater than zero")
-
-    normalized_digits = "".join(ch for ch in req.phone if ch.isdigit())
-    if len(normalized_digits) < 9:
-        raise HTTPException(status_code=400, detail="Please enter a valid Ghanaian Mobile Money number")
-
-    provider_map = {"mtn": "mtn", "telecel": "vod", "at": "tgo"}
-    provider = provider_map.get(req.network.lower())
-    if not provider:
-        raise HTTPException(status_code=400, detail="Unsupported Mobile Money network")
-
-    reference = f"PSK-OTUS-{random.randint(100000, 999999)}"
-    momo_phone = f"0{normalized_digits[-9:]}"
-
-    if settings.PAYSTACK_SECRET_KEY:
-        payload = json.dumps({
-            "email": req.email or "customer@otus.com.gh",
-            "amount": int(round(req.amount * 100)),
-            "currency": "GHS",
-            "reference": reference,
-            "mobile_money": {"phone": momo_phone, "provider": provider},
-        }).encode("utf-8")
-        request_obj = urllib.request.Request(
-            f"{settings.PAYSTACK_BASE_URL}/charge",
-            data=payload,
-            headers={
-                "Authorization": f"Bearer {settings.PAYSTACK_SECRET_KEY}",
-                "Content-Type": "application/json",
-            },
-            method="POST",
-        )
-        try:
-            with urllib.request.urlopen(request_obj, timeout=15) as resp:
-                data = json.loads(resp.read().decode("utf-8"))
-                return {
-                    "mode": "live",
-                    "reference": data.get("data", {}).get("reference", reference),
-                    "status": data.get("data", {}).get("status", "pay_offline"),
-                    "display_text": data.get("data", {}).get("display_text", "Please approve the Mobile Money prompt on your phone."),
-                    "amount": req.amount,
-                    "currency": "GHS",
-                    "network": req.network,
-                    "phone": momo_phone,
-                }
-        except urllib.error.HTTPError as exc:
-            raise HTTPException(status_code=502, detail=f"Paystack gateway error: {exc.reason}")
-
-    return {
-        "mode": "sandbox",
-        "reference": reference,
-        "status": "pay_offline",
-        "display_text": f"Approve the GH₵ {req.amount:,.2f} prompt sent to {momo_phone} ({req.network.upper()}).",
-        "amount": req.amount,
-        "currency": "GHS",
-        "network": req.network,
-        "phone": momo_phone,
-    }
+def initialize_paystack_momo(req: PaystackChargeInitRequest, user: User = Depends(current_user)):
+    raise HTTPException(503, "Mobile Money is unavailable. Please use the branch cash service.")
 
 
 @api_router.post("/payments/paystack/verify")
-def verify_paystack_momo(req: PaystackVerifyRequest, db: Session = Depends(get_db)):
-    if settings.PAYSTACK_SECRET_KEY:
-        request_obj = urllib.request.Request(
-            f"{settings.PAYSTACK_BASE_URL}/transaction/verify/{req.reference}",
-            headers={"Authorization": f"Bearer {settings.PAYSTACK_SECRET_KEY}"},
-            method="GET",
-        )
-        try:
-            with urllib.request.urlopen(request_obj, timeout=15) as resp:
-                data = json.loads(resp.read().decode("utf-8"))
-                tx_status = data.get("data", {}).get("status")
-                if tx_status != "success":
-                    raise HTTPException(status_code=402, detail=f"Payment not completed yet (status: {tx_status})")
-        except urllib.error.HTTPError as exc:
-            raise HTTPException(status_code=502, detail=f"Paystack verification error: {exc.reason}")
+def verify_paystack_momo(req: PaystackVerifyRequest, user: User = Depends(current_user)):
+    raise HTTPException(503, "Mobile Money verification is unavailable. Contact your branch about an existing payment.")
 
-    sav = db.query(SavingsAccount).filter(SavingsAccount.id == req.account_id).first()
-    if sav:
-        sav.confirmed_balance = round(sav.confirmed_balance + req.amount, 2)
-
-    col = Collection(
-        id=str(uuid.uuid4()),
-        reference=req.reference,
-        customer_id=req.customer_id,
-        customer_name=req.customer_name,
-        account_id=req.account_id,
-        amount=req.amount,
-        currency="GHS",
-        collection_type="susu",
-        collection_method=f"paystack_momo_{req.network}",
-        officer_id="gateway-paystack",
-        officer_name="Paystack MoMo",
-        status="posted",
-        location="Online Mobile Money",
-    )
-    db.add(col)
-
-    audit = AuditEvent(
-        id=str(uuid.uuid4()),
-        actor_name=req.customer_name,
-        actor_role="customer",
-        action="PAYSTACK_MOMO_CONTRIBUTION",
-        details=f"Verified GH₵ {req.amount:,.2f} via {req.network.upper()} ({req.phone}) ref {req.reference}",
-        correlation_id=req.reference,
-    )
-    db.add(audit)
-    db.commit()
-
-    return {
-        "status": "success",
-        "reference": req.reference,
-        "amount": req.amount,
-        "currency": "GHS",
-        "network": req.network,
-        "phone": req.phone,
-        "confirmed_balance": sav.confirmed_balance if sav else None,
-    }
-
-
-# ── 12. Financial Products Management (Branch Manager & Core Catalog) ───────
 
 @api_router.get("/products", response_model=List[FinancialProductOut])
 def list_products(
@@ -976,8 +1376,38 @@ def get_product(product_id: str, db: Session = Depends(get_db)):
     return prod
 
 
+@api_router.post("/products/preview")
+def preview_product(
+    req: FinancialProductCreate, amount: float = Query(gt=0, allow_inf_nan=False),
+    user: User = Depends(require_roles("manager", "admin")),
+):
+    values = req.model_dump()
+    validate_options(req.model_dump()["repayment_options"], req.min_tenure_months,
+                     req.max_tenure_months, req.repayment_frequency, req.interest_calc_method)
+    validate_fixed_interest(req.category, req.interest_calc_method, req.fixed_interest_amount)
+    product = SimpleNamespace(id="preview", **values)
+    terms = [entry["term_months"] for entry in values["repayment_options"] or []] or [req.min_tenure_months]
+    start = ghana_today()
+    quotes = [price_product(product, amount, term, start) for term in sorted(terms)]
+    return [
+        {**quote, "estimated_apr": build_offer(quote, start)["estimated_apr"]}
+        for quote in quotes
+    ]
+
+
+def validate_fixed_interest(category, method, amount):
+    if method == "fixed" and (category == "savings" or amount is None):
+        raise HTTPException(422, "Enter a fixed interest amount for a loan product")
+
+
 @api_router.post("/products", response_model=FinancialProductOut)
-def create_product(req: FinancialProductCreate, db: Session = Depends(get_db)):
+def create_product(
+    req: FinancialProductCreate, db: Session = Depends(get_db),
+    user: User = Depends(require_roles("manager", "admin")),
+):
+    validate_fixed_interest(req.category, req.interest_calc_method, req.fixed_interest_amount)
+    validate_options(req.model_dump()["repayment_options"], req.min_tenure_months,
+                     req.max_tenure_months, req.repayment_frequency, req.interest_calc_method)
     # Check code uniqueness
     existing = db.query(FinancialProduct).filter(FinancialProduct.code == req.code).first()
     if existing:
@@ -995,6 +1425,8 @@ def create_product(req: FinancialProductCreate, db: Session = Depends(get_db)):
         max_amount=req.max_amount,
         interest_rate=req.interest_rate,
         interest_calc_method=req.interest_calc_method,
+        fixed_interest_amount=req.fixed_interest_amount,
+        repayment_options=req.model_dump()["repayment_options"],
         min_tenure_months=req.min_tenure_months,
         max_tenure_months=req.max_tenure_months,
         repayment_frequency=req.repayment_frequency,
@@ -1010,15 +1442,16 @@ def create_product(req: FinancialProductCreate, db: Session = Depends(get_db)):
         compulsory_savings_pct=req.compulsory_savings_pct,
         meeting_cycle=req.meeting_cycle,
         group_leader_approval=req.group_leader_approval,
-        branch_id=req.branch_id,
-        created_by=req.created_by,
+        branch_id=user.branch_id,
+        created_by=user.id,
     )
     db.add(prod)
 
     audit = AuditEvent(
         id=str(uuid.uuid4()),
-        actor_name="David K. Annan",
-        actor_role="manager",
+        actor_id=user.id,
+        actor_name=user.full_name,
+        actor_role=user.role,
         action="CREATE_FINANCIAL_PRODUCT",
         target_entity="FinancialProduct",
         target_id=prod_id,
@@ -1032,12 +1465,23 @@ def create_product(req: FinancialProductCreate, db: Session = Depends(get_db)):
 
 
 @api_router.put("/products/{product_id}", response_model=FinancialProductOut)
-def update_product(product_id: str, req: FinancialProductUpdate, db: Session = Depends(get_db)):
-    prod = db.query(FinancialProduct).filter(FinancialProduct.id == product_id).first()
+def update_product(
+    product_id: str, req: FinancialProductUpdate, db: Session = Depends(get_db),
+    user: User = Depends(require_roles("manager", "admin")),
+):
+    prod = db.query(FinancialProduct).filter_by(id=product_id, branch_id=user.branch_id).first()
     if not prod:
         raise HTTPException(status_code=404, detail="Financial product not found")
 
-    update_data = req.dict(exclude_unset=True)
+    update_data = req.model_dump(exclude_unset=True)
+    validate_fixed_interest(
+        update_data.get("category", prod.category),
+        update_data.get("interest_calc_method", prod.interest_calc_method),
+        update_data.get("fixed_interest_amount", prod.fixed_interest_amount),
+    )
+    validate_options(*(update_data.get(field, getattr(prod, field)) for field in (
+        "repayment_options", "min_tenure_months", "max_tenure_months", "repayment_frequency", "interest_calc_method",
+    )))
     for field, val in update_data.items():
         setattr(prod, field, val)
 
@@ -1045,8 +1489,9 @@ def update_product(product_id: str, req: FinancialProductUpdate, db: Session = D
 
     audit = AuditEvent(
         id=str(uuid.uuid4()),
-        actor_name="David K. Annan",
-        actor_role="manager",
+        actor_id=user.id,
+        actor_name=user.full_name,
+        actor_role=user.role,
         action="UPDATE_FINANCIAL_PRODUCT",
         target_entity="FinancialProduct",
         target_id=product_id,
@@ -1060,19 +1505,30 @@ def update_product(product_id: str, req: FinancialProductUpdate, db: Session = D
 
 
 @api_router.patch("/products/{product_id}/toggle-status")
-def toggle_product_status(product_id: str, db: Session = Depends(get_db)):
-    prod = db.query(FinancialProduct).filter(FinancialProduct.id == product_id).first()
+def toggle_product_status(
+    product_id: str, db: Session = Depends(get_db),
+    user: User = Depends(require_roles("manager", "admin")),
+    available: Optional[bool] = None,
+):
+    prod = db.query(FinancialProduct).filter_by(id=product_id, branch_id=user.branch_id).first()
     if not prod:
         raise HTTPException(status_code=404, detail="Financial product not found")
 
-    new_status = "draft" if prod.status == "active" else "active"
+    if prod.status == "archived":
+        raise HTTPException(409, "Archived products cannot be activated")
+    if available is None:
+        available = prod.status != "active"
+    new_status = "active" if available else "inactive"
+    if new_status == prod.status:
+        return {"id": prod.id, "name": prod.name, "status": prod.status}
     prod.status = new_status
     prod.updated_at = datetime.utcnow()
 
     audit = AuditEvent(
         id=str(uuid.uuid4()),
-        actor_name="David K. Annan",
-        actor_role="manager",
+        actor_id=user.id,
+        actor_name=user.full_name,
+        actor_role=user.role,
         action="TOGGLE_PRODUCT_STATUS",
         target_entity="FinancialProduct",
         target_id=product_id,
@@ -1085,8 +1541,11 @@ def toggle_product_status(product_id: str, db: Session = Depends(get_db)):
 
 
 @api_router.delete("/products/{product_id}")
-def delete_product(product_id: str, db: Session = Depends(get_db)):
-    prod = db.query(FinancialProduct).filter(FinancialProduct.id == product_id).first()
+def delete_product(
+    product_id: str, db: Session = Depends(get_db),
+    user: User = Depends(require_roles("manager", "admin")),
+):
+    prod = db.query(FinancialProduct).filter_by(id=product_id, branch_id=user.branch_id).first()
     if not prod:
         raise HTTPException(status_code=404, detail="Financial product not found")
 
@@ -1096,8 +1555,9 @@ def delete_product(product_id: str, db: Session = Depends(get_db)):
 
     audit = AuditEvent(
         id=str(uuid.uuid4()),
-        actor_name="David K. Annan",
-        actor_role="manager",
+        actor_id=user.id,
+        actor_name=user.full_name,
+        actor_role=user.role,
         action="DELETE_FINANCIAL_PRODUCT",
         target_entity="FinancialProduct",
         target_id=product_id,

@@ -1,10 +1,11 @@
 import React, { useState, useRef, useEffect } from 'react'
-import { Outlet, useNavigate } from 'react-router-dom'
+import { Navigate, Outlet, useLocation, useNavigate } from 'react-router-dom'
 import { Sidebar } from './Sidebar'
 import { BottomNav } from './BottomNav'
 import { BrandLogo } from '../common/BrandLogo'
 import { useAuth } from '../../context/AuthContext'
 import { Role } from '../../types'
+import { readSession } from '../../services/session'
 import {
   Menu,
   X,
@@ -36,7 +37,8 @@ const ROLE_ENTRIES: RoleEntry[] = [
 
 /* ─── Role-switcher dropdown ─────────────────────────────────── */
 const RoleSwitcherDropdown: React.FC = () => {
-  const { currentRole, currentUser, loginAs, logout } = useAuth()
+  const { currentRole, currentUser, loginAs, logout, demoEnabled } = useAuth()
+  const canSwitchDemo = demoEnabled && !readSession()
   const navigate = useNavigate()
   const [open, setOpen] = useState(false)
   const ref = useRef<HTMLDivElement>(null)
@@ -86,6 +88,7 @@ const RoleSwitcherDropdown: React.FC = () => {
 
       {open && (
         <div className="absolute right-0 mt-2 w-64 bg-white rounded-2xl border border-[#E5EBE6] shadow-xl z-50 overflow-hidden">
+          {canSwitchDemo && <>
           <div className="px-4 py-2.5 bg-[#F0FAF3] border-b border-[#E5EBE6]">
             <p className="text-[10px] font-bold text-[#075B38] uppercase tracking-wider flex items-center gap-1.5">
               <Zap className="w-3 h-3 text-[#169C58]" />
@@ -131,6 +134,8 @@ const RoleSwitcherDropdown: React.FC = () => {
             })}
           </div>
 
+          </>}
+
           <div className="px-3 pb-3 pt-1 border-t border-[#F0F4F1]">
             <button
               onClick={() => { logout(); navigate('/login'); setOpen(false) }}
@@ -149,6 +154,13 @@ const RoleSwitcherDropdown: React.FC = () => {
 /* ─── AppShell ───────────────────────────────────────────────── */
 export const AppShell: React.FC = () => {
   const [mobileMenuOpen, setMobileMenuOpen] = useState(false)
+  const { currentRole, authLoading } = useAuth()
+  const location = useLocation()
+  const entry = ROLE_ENTRIES.find((item) => item.role === currentRole)
+  if (authLoading) return <p className="p-6" role="status">Loading your workspace...</p>
+  if (!entry) return <Navigate to="/login" replace />
+  if (location.pathname.split('/')[1] !== entry.route.split('/')[1]) return <Navigate to={entry.route} replace />
+
 
   return (
     <div className="min-h-screen bg-[#F6F9F7] flex font-sans">
