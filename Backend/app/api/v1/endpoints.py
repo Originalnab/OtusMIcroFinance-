@@ -8,6 +8,7 @@ from datetime import date, datetime, time, timedelta, timezone
 from decimal import Decimal
 from types import SimpleNamespace
 import json
+import math
 import random
 import secrets
 import uuid
@@ -1735,6 +1736,7 @@ def preview_product(
     req: FinancialProductCreate, amount: float = Query(gt=0, allow_inf_nan=False),
     user: User = Depends(require_roles("manager", "admin")),
 ):
+    validate_product_amounts(req.min_amount, req.max_amount, req.category)
     values = req.model_dump()
     validate_options(req.model_dump()["repayment_options"], req.min_tenure_months,
                      req.max_tenure_months, req.repayment_frequency, req.interest_calc_method)
@@ -1754,11 +1756,19 @@ def validate_fixed_interest(category, method, amount):
         raise HTTPException(422, "Enter a fixed interest amount for a loan product")
 
 
+def validate_product_amounts(minimum, maximum, category):
+    if minimum is None or maximum is None or not math.isfinite(minimum) or not math.isfinite(maximum):
+        raise HTTPException(422, "Enter valid minimum and maximum amounts")
+    if minimum < 0 or maximum < minimum or (category != "savings" and minimum == 0):
+        raise HTTPException(422, "Enter a valid amount range with the maximum at or above the minimum")
+
+
 @api_router.post("/products", response_model=FinancialProductOut)
 def create_product(
     req: FinancialProductCreate, db: Session = Depends(get_db),
     user: User = Depends(require_roles("manager", "admin")),
 ):
+    validate_product_amounts(req.min_amount, req.max_amount, req.category)
     validate_fixed_interest(req.category, req.interest_calc_method, req.fixed_interest_amount)
     validate_options(req.model_dump()["repayment_options"], req.min_tenure_months,
                      req.max_tenure_months, req.repayment_frequency, req.interest_calc_method)
@@ -1828,6 +1838,12 @@ def update_product(
         raise HTTPException(status_code=404, detail="Financial product not found")
 
     update_data = req.model_dump(exclude_unset=True)
+    if {"min_amount", "max_amount", "category"} & update_data.keys():
+        validate_product_amounts(
+            update_data.get("min_amount", prod.min_amount),
+            update_data.get("max_amount", prod.max_amount),
+            update_data.get("category", prod.category),
+        )
     validate_fixed_interest(
         update_data.get("category", prod.category),
         update_data.get("interest_calc_method", prod.interest_calc_method),
@@ -1949,10 +1965,16 @@ def delete_product(
     prod = db.query(FinancialProduct).filter_by(id=product_id, branch_id=user.branch_id).first()
     if not prod:
         raise HTTPException(status_code=404, detail="Financial product not found")
+    if prod.status == "active":
+        raise HTTPException(409, "Disable this product before deleting it")
 
     name = prod.name
     code = prod.code
-    db.delete(prod)
+    removed = db.query(FinancialProduct).filter_by(
+        id=product_id, branch_id=user.branch_id, status=prod.status,
+    ).delete(synchronize_session=False)
+    if removed != 1:
+        raise HTTPException(409, "The product changed. Refresh the catalog and try again")
 
     audit = AuditEvent(
         id=str(uuid.uuid4()),
